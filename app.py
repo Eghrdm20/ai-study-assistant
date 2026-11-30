@@ -355,7 +355,7 @@ st.markdown(
         <h1>📚 منصة الدعم الذكي</h1>
         <p>
             منصة دعم تعليمية بسيطة وواضحة للتلاميذ، الأساتذة، ومتدربي التكوين المهني:
-            شرح الدروس، حل التمارين بالصور، Quiz، دردشة القسم، وتتبع النتائج.
+            شرح الدروس، حل التمارين بالصور، تعلّم اللغات، Quiz، دردشة القسم، وتتبع النتائج.
         </p>
     </div>
     """,
@@ -443,6 +443,37 @@ VOCATIONAL_SPECIALTIES = [
     "Soins Infirmiers / التمريض والمساعدة الصحية",
     "Autre spécialité / تخصص آخر"
 ]
+
+
+# =========================
+# قسم اللغات: الإعدادات
+# =========================
+LANGUAGE_SECTION_LANGS = [
+    "الإنجليزية",
+    "الفرنسية",
+    "الإسبانية",
+    "الألمانية",
+    "الإيطالية",
+    "التركية",
+    "العربية الفصحى"
+]
+
+LANG_LEVELS = [
+    "مبتدئ (A1)",
+    "أساسي (A2)",
+    "متوسط (B1)",
+    "فوق المتوسط (B2)",
+    "متقدم (C1)"
+]
+
+LANG_ACTIVITIES = {
+    "مفردات": "قدّم 10 كلمات مهمة حول الموضوع مع النطق بحروف سهلة، والمعنى، وجملة مثال لكل كلمة.",
+    "قواعد": "اشرح القاعدة النحوية ببساطة مع 5 أمثلة وأخطاء شائعة يجب تجنبها.",
+    "ترجمة": "ترجم النص ثم اشرح اختيارات الترجمة وأي تعبيرات خاصة.",
+    "تصحيح جملة": "صحح الجمل، اشرح كل خطأ، ثم اكتب النسخة الصحيحة.",
+    "محادثة (حوار)": "اكتب حوارًا قصيرًا واقعيًا حول الموضوع مع ترجمته، ثم 3 أسئلة ليجيب عنها المتعلم.",
+    "تمرين": "أنشئ 5 تمارين متنوعة (فراغات، اختيار، ترجمة) ثم ضع الأجوبة النموذجية في النهاية."
+}
 
 
 def get_levels_for_cycle(cycle):
@@ -1532,6 +1563,26 @@ def build_quiz_prompt(lang, school_cycle, school_level, subject, topic, count, p
 """
 
 
+def build_language_prompt(target_lang, explain_lang, cefr_level, activity, text):
+    return f"""
+أنت أستاذ لغات محترف.
+
+- اللغة التي يتعلمها المتعلم: {target_lang}
+- مستوى المتعلم: {cefr_level}
+- لغة الشرح: {explain_lang}
+- نوع النشاط: {activity}
+
+المطلوب: {LANG_ACTIVITIES[activity]}
+
+اجعل المحتوى مناسبًا للمستوى، وبسيطًا وواضحًا.
+اكتب الأمثلة بلغة {target_lang} ثم ترجمتها إلى {explain_lang}.
+اختم بنصيحة قصيرة للمراجعة.
+
+الموضوع أو النص:
+{text}
+"""
+
+
 # =========================
 # دوال عرض
 # =========================
@@ -2133,7 +2184,7 @@ st.markdown(
     <div class="section-card">
         <div class="section-title">⚙️ لوحة المتعلم</div>
         <div class="small-note">
-            استعمل المساعد التعليمي، ارفع صورة سؤال، حل Quiz، انضم إلى قسم دعم، تحدث مع الأستاذ، أو شاهد Quizzes من الأستاذ.
+            استعمل المساعد التعليمي، تعلّم اللغات، ارفع صورة سؤال، حل Quiz، انضم إلى قسم دعم، تحدث مع الأستاذ، أو شاهد Quizzes من الأستاذ.
         </div>
     </div>
     """,
@@ -2144,6 +2195,7 @@ student_page = st.selectbox(
     "اختر الخدمة:",
     [
         "المساعد الدراسي",
+        "تعلّم اللغات",
         "سؤال بصورة",
         "Quiz Mode",
         "الانضمام إلى قسم",
@@ -2163,7 +2215,10 @@ language = st.selectbox(
     ]
 )
 
-school_cycle, school_level, subject = school_context_selector("student_context")
+if student_page == "تعلّم اللغات":
+    school_cycle, school_level, subject = "قسم اللغات", "-", "-"
+else:
+    school_cycle, school_level, subject = school_context_selector("student_context")
 
 
 # =========================
@@ -2433,6 +2488,86 @@ elif student_page == "دردشة القسم":
             "student",
             account
         )
+
+
+# =========================
+# تعلّم اللغات
+# =========================
+elif student_page == "تعلّم اللغات":
+    st.markdown(
+        """
+        <div class="section-card">
+            <div class="section-title">🌍 قسم اللغات</div>
+            <div class="small-note">
+                اختر اللغة التي تريد تعلمها، مستواك، ونوع التمرين.
+                لغة الشرح هي اللغة المختارة في الأعلى.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    target_lang = st.selectbox(
+        "اللغة التي تريد تعلمها:",
+        LANGUAGE_SECTION_LANGS,
+        key="lang_target"
+    )
+
+    cefr_level = st.selectbox(
+        "مستواك في هذه اللغة:",
+        LANG_LEVELS,
+        key="lang_level"
+    )
+
+    activity = st.selectbox(
+        "نوع النشاط:",
+        list(LANG_ACTIVITIES.keys()),
+        key="lang_activity"
+    )
+
+    lang_text = st.text_area(
+        "اكتب الموضوع أو الجملة أو النص:",
+        height=150,
+        placeholder="مثال: في المطعم / كيف أستعمل الماضي البسيط / Je suis allé au marché"
+    )
+
+    if st.button("🌍 ابدأ"):
+        if not lang_text.strip():
+            st.warning("اكتب الموضوع أو النص أولًا.")
+        else:
+            with st.spinner("جاري تحضير الدرس..."):
+                try:
+                    prompt = build_language_prompt(
+                        target_lang,
+                        language,
+                        cefr_level,
+                        activity,
+                        lang_text
+                    )
+
+                    answer_text = generate_with_retry(prompt)
+
+                    render_answer_card(
+                        f"🌍 {target_lang} — {activity}",
+                        answer_text
+                    )
+
+                    save_interaction(
+                        account["id"],
+                        f"تعلّم اللغات - {activity}",
+                        language,
+                        "قسم اللغات",
+                        cefr_level,
+                        target_lang,
+                        lang_text,
+                        answer_text
+                    )
+
+                    st.success("تم حفظ الدرس في سجلك.")
+
+                except Exception as e:
+                    st.error("حدث خطأ. جرّب مرة أخرى بعد قليل.")
+                    st.code(str(e))
 
 
 # =========================
@@ -2758,7 +2893,7 @@ st.markdown(
     <div class="footer">
         <div class="footer-icons">🇲🇦 📚 🤖 ✨</div>
         <strong>منصة الدعم الذكي</strong><br>
-        دعم تعليمي للابتدائي، الإعدادي، والتكوين المهني: سؤال بصورة، دردشة القسم، أقسام، Quizzes، نتائج، ومساعد تعليمي ذكي<br>
+        دعم تعليمي للابتدائي، الإعدادي، والتكوين المهني: سؤال بصورة، تعلّم اللغات، دردشة القسم، أقسام، Quizzes، نتائج، ومساعد تعليمي ذكي<br>
         تم إنشاؤه باستعمال Streamlit و Google Gemini API و Supabase<br>
         <small style="opacity: 0.7;">© 2026 - جميع الحقوق محفوظة</small>
     </div>
