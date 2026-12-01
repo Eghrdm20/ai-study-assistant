@@ -3521,4 +3521,335 @@ elif student_page == "سؤال بصورة":
         <div class="section-card">
             <div class="section-title">📷 سؤال بصورة</div>
             <div class="small-note">
-          
+          ارفع صورة لتمرين، درس، نص، مسألة، رسم تقني، أو صفحة من كتاب/دفتر،
+                واكتب سؤالك عنها. سيحاول المساعد قراءة الصورة وشرحها لك.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    uploaded_image = st.file_uploader(
+        "ارفع صورة السؤال أو التمرين:",
+        type=ALLOWED_IMAGE_TYPES,
+        key="image_question_uploader"
+    )
+
+    if uploaded_image is not None:
+        file_size_mb = uploaded_image.size / (1024 * 1024)
+
+        if file_size_mb > MAX_IMAGE_MB:
+            st.warning(f"الصورة كبيرة جدًا. حاول رفع صورة أقل من {MAX_IMAGE_MB}MB.")
+        else:
+            st.success("تم رفع الصورة بنجاح ✅")
+            st.image(
+                uploaded_image,
+                caption="الصورة المرفوعة"
+            )
+    else:
+        st.info("اضغط على Upload واختر صورة من هاتفك.")
+
+    image_question = st.text_area(
+        "اكتب سؤالك حول الصورة:",
+        height=120,
+        placeholder="مثال: اشرح لي هذا التمرين خطوة بخطوة، أو ما هو الجواب الصحيح؟"
+    )
+
+    if st.button("🔍 حلل الصورة وأجب"):
+        if uploaded_image is None:
+            st.warning("ارفع الصورة أولًا ثم اضغط على الزر.")
+        elif uploaded_image.size / (1024 * 1024) > MAX_IMAGE_MB:
+            st.warning(f"الصورة كبيرة جدًا. حاول رفع صورة أقل من {MAX_IMAGE_MB}MB.")
+        elif not image_question.strip():
+            st.warning("اكتب سؤالك حول الصورة أولًا.")
+        else:
+            with st.spinner("جاري قراءة الصورة وتحليل السؤال..."):
+                try:
+                    prompt = build_image_question_prompt(
+                        language,
+                        school_cycle,
+                        school_level,
+                        subject,
+                        image_question
+                    )
+
+                    answer_text = generate_with_retry_image(
+                        prompt,
+                        uploaded_image
+                    )
+
+                    render_answer_card("📷 الجواب عن الصورة", answer_text)
+
+                    save_interaction(
+                        account["id"],
+                        "سؤال بصورة",
+                        language,
+                        school_cycle,
+                        school_level,
+                        subject,
+                        f"سؤال حول صورة: {image_question}",
+                        answer_text
+                    )
+
+                    st.success("تم حفظ السؤال والجواب في سجلك.")
+
+                except Exception as e:
+                    st.error("حدث خطأ أثناء تحليل الصورة. جرّب صورة أوضح أو أعد المحاولة.")
+                    st.write("تفاصيل الخطأ:")
+                    st.code(str(e))
+
+
+# =========================
+# Quiz Mode
+# =========================
+elif student_page == "Quiz Mode":
+    st.markdown(
+        """
+        <div class="section-card">
+            <div class="section-title">🧠 Quiz Mode</div>
+            <div class="small-note">
+                أنشئ اختبارًا شخصيًا حسب السلك، المستوى، المادة، أو تخصص التكوين المهني.
+                يمكنك أيضًا رفع صور وسيسألك الذكاء الاصطناعي عن أسمائها.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    quiz_kind = st.radio(
+        "نوع الأسئلة:",
+        [
+            "نصية (اختيار من متعدد)",
+            "بالصور (ارفع صورك)"
+        ],
+        horizontal=True,
+        key="personal_quiz_kind"
+    )
+
+    use_images = quiz_kind.startswith("بالصور")
+    quiz_count = 5
+    personal_image_files = []
+    personal_image_style = "mix"
+
+    if use_images:
+        personal_image_files, personal_image_style = image_quiz_inputs("personal")
+
+        quiz_topic = st.text_input(
+            "الموضوع (اختياري):",
+            key="personal_image_topic",
+            placeholder="مثال: أجزاء الحاسوب، الحيوانات، أدوات الورشة..."
+        )
+    else:
+        quiz_topic = st.text_area(
+            "اكتب موضوع الاختبار:",
+            height=120,
+            placeholder="مثال: المتطابقات الهامة، الجهاز الهضمي، Réseaux LAN/WAN، المحاسبة..."
+        )
+
+        quiz_count = st.selectbox(
+            "اختر عدد الأسئلة:",
+            [3, 5, 10]
+        )
+
+    use_timer = st.checkbox(
+        "⏱️ تفعيل المؤقت (6 ثوانٍ لكل سؤال اختيار، و20 ثانية لكل سؤال كتابي)",
+        key="personal_quiz_timer"
+    )
+
+    if st.button("✨ إنشاء Quiz"):
+        if use_images and not personal_image_files:
+            st.warning("ارفع صورة واحدة على الأقل.")
+        elif not use_images and quiz_topic.strip() == "":
+            st.warning("اكتب موضوع الاختبار أولًا.")
+        else:
+            with st.spinner("جاري إنشاء الاختبار..."):
+                try:
+                    if use_images:
+                        images_b64 = [
+                            image_to_b64(file)
+                            for file in personal_image_files
+                        ]
+
+                        new_quiz = generate_image_quiz(
+                            images_b64,
+                            personal_image_style,
+                            language,
+                            school_cycle,
+                            school_level,
+                            subject,
+                            quiz_topic.strip() or "غير محدد"
+                        )
+
+                        topic_for_log = quiz_topic.strip() or "أسئلة بالصور"
+
+                    else:
+                        prompt = build_quiz_prompt(
+                            language,
+                            school_cycle,
+                            school_level,
+                            subject,
+                            quiz_topic,
+                            quiz_count
+                        )
+
+                        answer_text = generate_with_retry(prompt)
+                        quiz_data = extract_json(answer_text)
+
+                        new_quiz = {"questions": quiz_data["questions"]}
+                        topic_for_log = quiz_topic
+
+                    if use_timer:
+                        new_quiz["time_limit_seconds"] = auto_time_limit(
+                            [q.get("type", "mcq") for q in new_quiz["questions"]]
+                        )
+
+                    st.session_state.quiz_data = new_quiz
+                    st.session_state.quiz_topic_saved = topic_for_log
+                    st.session_state.quiz_version += 1
+
+                    st.success("تم إنشاء الاختبار بنجاح. أجب عن الأسئلة بالأسفل.")
+
+                except Exception as e:
+                    st.error("حدث خطأ أثناء إنشاء الاختبار. جرّب عدد أسئلة أقل أو أعد المحاولة بعد قليل.")
+                    st.write("تفاصيل الخطأ:")
+                    st.code(str(e))
+
+    if st.session_state.quiz_data:
+        st.markdown("## 📝 الأسئلة")
+
+        def save_personal_quiz_result(res):
+            result_text = ""
+
+            for i, item in enumerate(res["details"]):
+                status = "صحيح" if item["is_correct"] else "خطأ"
+                result_text += f"""
+السؤال {i + 1}: {item["question"]}
+جواب المتعلم: {item["student_answer"]}
+الجواب الصحيح: {item["correct_answer"]}
+النتيجة: {status}
+تعليق: {item.get("feedback", "")}
+الشرح: {item["explanation"]}
+
+"""
+
+            save_interaction(
+                account["id"],
+                "Quiz Mode",
+                language,
+                school_cycle,
+                school_level,
+                subject,
+                st.session_state.quiz_topic_saved,
+                f'الدرجة: {res["score"]}/{res["total"]}\n\n{result_text}'
+            )
+
+        run_quiz_player(
+            f"pq_{st.session_state.quiz_version}",
+            st.session_state.quiz_data,
+            on_finish=save_personal_quiz_result,
+            auto_start=True,
+            allow_retry=True,
+            success_message="تم حفظ نتيجة Quiz في سجلك."
+        )
+
+    if st.button("🗑️ مسح Quiz"):
+        st.session_state.quiz_data = None
+        st.session_state.quiz_version += 1
+        st.rerun()
+
+
+
+# =========================
+# المساعد الدراسي
+# =========================
+else:
+    st.markdown(
+        """
+        <div class="section-card">
+            <div class="section-title">🌟 المساعد التعليمي</div>
+            <div class="small-note">
+                اختر نوع الدعم، ثم اكتب الدرس أو السؤال. الجواب سيكون مناسبًا للمستوى، المادة، أو التخصص.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    task_type = st.selectbox(
+        "اختر نوع الدعم:",
+        [
+            "شرح درس",
+            "تلخيص نص",
+            "إنشاء أسئلة للمراجعة",
+            "تبسيط مفهوم",
+            "تصحيح جواب"
+        ]
+    )
+
+    example = st.selectbox(
+        "اختر مثالًا أو اكتب سؤالك بنفسك:",
+        [
+            "",
+            "اشرح لي درس المتطابقات الهامة مع أمثلة",
+            "لخص لي درس الجهاز الهضمي",
+            "أعطني أسئلة مراجعة حول درس الطاقة الكهربائية",
+            "اشرح لي المعادلات من الدرجة الأولى",
+            "بسط لي مفهوم السلسلة الغذائية",
+            "اشرح لي مفهوم الخوارزميات Algorithmique بطريقة بسيطة",
+            "أعطني تمارين في المحاسبة حول الميزانية Bilan",
+            "اشرح لي الفرق بين réseau LAN و réseau WAN",
+            "اشرح لي دورة التبريد في التكييف",
+            "أعطني Quiz في كهرباء السيارات",
+            "اشرح لي كيفية إعداد فاتورة تجارية",
+            "بسط لي درس التسويق الرقمي Marketing Digital"
+        ]
+    )
+
+    user_input = st.text_area(
+        "اكتب الدرس أو النص أو السؤال هنا:",
+        value=example,
+        height=180
+    )
+
+    if st.button("🚀 إرسال"):
+        if user_input.strip() == "":
+            st.warning("اكتب شيئًا أولًا.")
+        else:
+            with st.spinner("جاري توليد الجواب..."):
+                try:
+                    prompt = build_prompt(
+                        task_type,
+                        language,
+                        school_cycle,
+                        school_level,
+                        subject,
+                        user_input
+                    )
+
+                    answer_text = generate_with_retry(prompt)
+
+                    render_answer_card("📌 الجواب", answer_text)
+
+                    save_interaction(
+                        account["id"],
+                        task_type,
+                        language,
+                        school_cycle,
+                        school_level,
+                        subject,
+                        user_input,
+                        answer_text
+                    )
+
+                    st.success("تم حفظ السؤال والجواب في سجلك.")
+
+                except Exception as e:
+                    st.error("حدث خطأ أثناء توليد الجواب أو حفظه. جرّب مرة أخرى بعد قليل.")
+                    st.write("تفاصيل الخطأ:")
+                    st.code(str(e))
+
+
+# =========================
+# الفوتر
+# =========================
+st.markdown(FOOTER_HTML, unsafe_allow_html=True)
