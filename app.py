@@ -1,11 +1,15 @@
 import os
+import io
 import json
+import math
 import time
 import html
+import base64
 import hashlib
 import random
 import string
 import streamlit as st
+from PIL import Image, ImageOps
 from google import genai
 from google.genai import types
 from supabase import create_client
@@ -170,6 +174,7 @@ st.markdown(
     div[data-testid="stSelectbox"] label,
     div[data-testid="stTextArea"] label,
     div[data-testid="stTextInput"] label,
+    div[data-testid="stNumberInput"] label,
     div[data-testid="stRadio"] label,
     div[data-testid="stCheckbox"] label,
     div[data-testid="stFileUploader"] label {
@@ -290,6 +295,30 @@ st.markdown(
 
     .stCaption {
         color: var(--muted) !important;
+    }
+
+    /* مؤقت Quiz ثابت في أعلى الشاشة */
+    .quiz-timer {
+        position: fixed;
+        top: 4rem;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 1000;
+        direction: ltr;
+        background: #ecfdf3;
+        color: var(--green);
+        border: 2px solid #bbf7d0;
+        border-radius: 999px;
+        padding: 8px 22px;
+        font-size: 22px;
+        font-weight: 900;
+        box-shadow: 0 8px 20px rgba(17, 24, 39, 0.15);
+    }
+
+    .quiz-timer.low {
+        background: #fef2f2;
+        color: var(--red);
+        border-color: #fecaca;
     }
 
     .footer {
@@ -474,6 +503,15 @@ LANG_ACTIVITIES = {
     "محادثة (حوار)": "اكتب حوارًا قصيرًا واقعيًا حول الموضوع مع ترجمته، ثم 3 أسئلة ليجيب عنها المتعلم.",
     "تمرين": "أنشئ 5 تمارين متنوعة (فراغات، اختيار، ترجمة) ثم ضع الأجوبة النموذجية في النهاية."
 }
+
+
+# =========================
+# إعدادات توقيت Quiz
+# =========================
+SECONDS_PER_QUESTION = 6  # 5 أسئلة = 30 ثانية، 10 أسئلة = دقيقة واحدة
+
+ALLOWED_IMAGE_TYPES = ["png", "jpg", "jpeg", "webp"]
+MAX_IMAGE_MB = 8
 
 
 def get_levels_for_cycle(cycle):
@@ -734,6 +772,60 @@ def generate_class_code():
     return "".join(random.choices(chars, k=8))
 
 
+def format_duration(seconds):
+    seconds = int(seconds)
+
+    if seconds < 60:
+        return f"{seconds} ثانية"
+
+    minutes, rest = divmod(seconds, 60)
+
+    if rest == 0:
+        if minutes == 1:
+            return "دقيقة واحدة"
+        return f"{minutes} دقائق"
+
+    return f"{minutes} دقيقة و{rest} ثانية"
+
+
+# =========================
+# أدوات الصور (تصغير وحفظ داخل بيانات Quiz)
+# =========================
+def image_to_b64(uploaded_file, max_side=900, quality=75):
+    size_mb = uploaded_file.size / (1024 * 1024)
+
+    if size_mb > MAX_IMAGE_MB:
+        raise ValueError(f"الصورة كبيرة جدًا ({size_mb:.1f}MB). الحد الأقصى {MAX_IMAGE_MB}MB.")
+
+    img = Image.open(uploaded_file)
+    img = ImageOps.exif_transpose(img)
+
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        img = img.convert("RGBA")
+        background = Image.new("RGB", img.size, (255, 255, 255))
+        background.paste(img, mask=img.split()[-1])
+        img = background
+    else:
+        img = img.convert("RGB")
+
+    img.thumbnail((max_side, max_side))
+
+    buffer = io.BytesIO()
+    img.save(buffer, format="JPEG", quality=quality, optimize=True)
+
+    return base64.b64encode(buffer.getvalue()).decode("utf-8")
+
+
+def show_b64_image(image_b64, caption=None):
+    if not image_b64:
+        return
+
+    try:
+        st.image(base64.b64decode(image_b64), caption=caption)
+    except Exception:
+        st.caption("تعذر عرض الصورة.")
+
+
 # =========================
 # حسابات التلاميذ
 # =========================
@@ -976,25 +1068,25 @@ def join_class(student_id, code):
 def get_student_classes(student_id):
     memberships = (
         supabase.table("class_students")
-        .select("*")
+        .select("class_id")
         .eq("student_id", student_id)
         .execute()
     )
 
-    items = []
+    class_ids = [item["class_id"] for item in memberships.data or []]
 
-    for membership in memberships.data or []:
-        class_result = (
-            supabase.table("classes")
-            .select("*")
-            .eq("id", membership["class_id"])
-            .execute()
-        )
+    if not class_ids:
+        return []
 
-        if class_result.data:
-            items.append(class_result.data[0])
+    result = (
+        supabase.table("classes")
+        .select("*")
+        .in_("id", class_ids)
+        .order("created_at", desc=True)
+        .execute()
+    )
 
-    return items
+    return result.data or []
 
 
 def leave_class(student_id, class_id):
@@ -1133,6 +1225,10 @@ def render_class_chat(class_item, sender_type, account):
 # =========================
 # Quizzes
 # =========================
+# أعمدة خفيفة (بدون الأسئلة والصور) لتسريع التطبيق
+QUIZ_LIST_COLUMNS = "id, class_id, teacher_id, title, topic, school_cycle, school_level, subject, created_at"
+
+
 def get_previous_questions_for_class(class_id, topic=None, limit=8):
     query = (
         supabase.table("teacher_quizzes")
@@ -1181,7 +1277,9 @@ def create_teacher_quiz(
     subject,
     count=None,
     manual_questions=None,
-    avoid_repeat=True
+    avoid_repeat=True,
+    time_limit_seconds=None,
+    shared_image_b64=None
 ):
     if manual_questions:
         quiz_data = {
@@ -1210,6 +1308,12 @@ def create_teacher_quiz(
         answer_text = generate_with_retry(prompt)
         quiz_data = extract_json(answer_text)
 
+    if time_limit_seconds:
+        quiz_data["time_limit_seconds"] = int(time_limit_seconds)
+
+    if shared_image_b64:
+        quiz_data["image_b64"] = shared_image_b64
+
     result = (
         supabase.table("teacher_quizzes")
         .insert({
@@ -1236,7 +1340,7 @@ def create_teacher_quiz(
 def get_teacher_quizzes(teacher_id):
     result = (
         supabase.table("teacher_quizzes")
-        .select("*")
+        .select(QUIZ_LIST_COLUMNS)
         .eq("teacher_id", teacher_id)
         .order("created_at", desc=True)
         .execute()
@@ -1245,28 +1349,43 @@ def get_teacher_quizzes(teacher_id):
     return result.data or []
 
 
-def get_student_teacher_quizzes(student_id):
-    memberships = (
-        supabase.table("class_students")
-        .select("*")
-        .eq("student_id", student_id)
-        .execute()
-    )
-
-    class_ids = [item["class_id"] for item in memberships.data or []]
-
-    if not class_ids:
-        return []
-
+def get_class_quizzes(class_id):
     result = (
         supabase.table("teacher_quizzes")
-        .select("*")
-        .in_("class_id", class_ids)
+        .select(QUIZ_LIST_COLUMNS)
+        .eq("class_id", class_id)
         .order("created_at", desc=True)
         .execute()
     )
 
     return result.data or []
+
+
+def get_quiz_full(quiz_id):
+    cache = st.session_state.setdefault("quiz_cache", {})
+
+    if quiz_id in cache:
+        return cache[quiz_id]
+
+    result = (
+        supabase.table("teacher_quizzes")
+        .select("*")
+        .eq("id", quiz_id)
+        .execute()
+    )
+
+    if not result.data:
+        return None
+
+    row = result.data[0]
+    quiz_data = row.get("questions_json", {})
+
+    if isinstance(quiz_data, str):
+        quiz_data = json.loads(quiz_data)
+
+    item = {"row": row, "quiz": quiz_data}
+    cache[quiz_id] = item
+    return item
 
 
 def get_submission(quiz_id, student_id):
@@ -1282,6 +1401,21 @@ def get_submission(quiz_id, student_id):
         return result.data[0]
 
     return None
+
+
+def get_student_submissions_map(student_id, quiz_ids):
+    if not quiz_ids:
+        return {}
+
+    result = (
+        supabase.table("quiz_submissions")
+        .select("quiz_id, score, total")
+        .eq("student_id", student_id)
+        .in_("quiz_id", quiz_ids)
+        .execute()
+    )
+
+    return {item["quiz_id"]: item for item in result.data or []}
 
 
 def save_submission(quiz_id, student_id, score, total, answers_json):
@@ -1592,13 +1726,14 @@ def render_answer_card(title, content):
         st.markdown(content)
 
 
-def render_quiz_question_card(number, question):
+def render_quiz_question_card(number, question, image_b64=None):
     with st.container(border=True):
         st.markdown(f"### السؤال {number}")
         st.markdown(f"**{question}**")
+        show_b64_image(image_b64)
 
 
-def render_quiz_result_card(number, question, user_answer, correct_answer, explanation, is_correct):
+def render_quiz_result_card(number, question, user_answer, correct_answer, explanation, is_correct, image_b64=None):
     with st.container(border=True):
         if is_correct:
             st.success(f"السؤال {number}: إجابة صحيحة ✅")
@@ -1607,6 +1742,7 @@ def render_quiz_result_card(number, question, user_answer, correct_answer, expla
 
         st.markdown("### السؤال")
         st.write(question)
+        show_b64_image(image_b64)
 
         st.markdown("### جوابك")
         st.write(user_answer)
@@ -1619,7 +1755,7 @@ def render_quiz_result_card(number, question, user_answer, correct_answer, expla
 
 
 def render_score_card(score, total):
-    percentage = int((score / total) * 100)
+    percentage = int((score / total) * 100) if total else 0
 
     if percentage >= 80:
         message = "ممتاز! مستواك رائع 🇲🇦"
@@ -1633,6 +1769,232 @@ def render_score_card(score, total):
         st.markdown(f"### {message}")
 
 
+FOOTER_HTML = """
+    <div class="footer">
+        <div class="footer-icons">🇲🇦 📚 🤖 ✨</div>
+        <strong>منصة الدعم الذكي</strong><br>
+        دعم تعليمي للابتدائي، الإعدادي، والتكوين المهني: أقسام، Quizzes بالصور والتوقيت، سؤال بصورة، تعلّم اللغات، ومساعد تعليمي ذكي<br>
+        تم إنشاؤه باستعمال Streamlit و Google Gemini API و Supabase<br>
+        <small style="opacity: 0.7;">© 2026 - جميع الحقوق محفوظة</small>
+    </div>
+"""
+
+
+# =========================
+# محرك Quiz (توقيت + صور + تسجيل تلقائي)
+# =========================
+def grade_quiz(questions, answers):
+    score = 0
+    details = []
+
+    for i, q in enumerate(questions):
+        correct_index = int(q["answer_index"])
+        selected = answers.get(i)
+        answered = selected is not None
+        is_correct = answered and int(selected) == correct_index
+
+        if is_correct:
+            score += 1
+
+        details.append({
+            "question": q["question"],
+            "student_answer": q["choices"][int(selected)] if answered else "لم يُجب",
+            "correct_answer": q["choices"][correct_index],
+            "is_correct": bool(is_correct),
+            "explanation": q.get("explanation", ""),
+            "answered": answered,
+            "image_b64": q.get("image_b64")
+        })
+
+    return {
+        "score": score,
+        "total": len(questions),
+        "details": details
+    }
+
+
+def result_to_answers_json(result):
+    return [
+        {
+            "question": item["question"],
+            "student_answer": item["student_answer"],
+            "correct_answer": item["correct_answer"],
+            "is_correct": item["is_correct"],
+            "explanation": item["explanation"]
+        }
+        for item in result["details"]
+    ]
+
+
+def _quiz_timer_body(deadline):
+    remaining = int(math.ceil(deadline - time.time()))
+
+    if remaining <= 0:
+        st.rerun()
+
+    minutes, seconds = divmod(max(remaining, 0), 60)
+    css_class = "quiz-timer low" if remaining <= 10 else "quiz-timer"
+
+    st.markdown(
+        f'<div class="{css_class}">⏱️ {minutes:02d}:{seconds:02d}</div>',
+        unsafe_allow_html=True
+    )
+
+
+if hasattr(st, "fragment"):
+    quiz_timer = st.fragment(run_every=1)(_quiz_timer_body)
+else:
+    quiz_timer = _quiz_timer_body
+
+
+def show_quiz_result(result, success_message=None):
+    if result.get("timed_out"):
+        st.warning("⏰ انتهى الوقت! تم تسجيل إجاباتك تلقائيًا.")
+
+    for i, item in enumerate(result["details"]):
+        render_quiz_result_card(
+            i + 1,
+            item["question"],
+            item["student_answer"],
+            item["correct_answer"],
+            item["explanation"],
+            item["is_correct"],
+            image_b64=item.get("image_b64")
+        )
+
+    render_score_card(result["score"], result["total"])
+
+    if result.get("save_error"):
+        st.warning("تم التصحيح، لكن لم يتم حفظ النتيجة.")
+        st.code(result["save_error"])
+    elif success_message:
+        st.success(success_message)
+
+    percentage = int((result["score"] / result["total"]) * 100) if result["total"] else 0
+
+    if percentage >= 80 and not result.get("balloons_shown"):
+        st.balloons()
+        result["balloons_shown"] = True
+
+
+def run_quiz_player(
+    player_key,
+    quiz,
+    on_finish=None,
+    auto_start=False,
+    allow_retry=False,
+    start_note=None,
+    success_message=None
+):
+    questions = quiz.get("questions", [])
+    time_limit = quiz.get("time_limit_seconds")
+    shared_image = quiz.get("image_b64")
+    total = len(questions)
+
+    start_key = f"{player_key}_start"
+    result_key = f"{player_key}_result"
+    ver_key = f"{player_key}_ver"
+
+    if ver_key not in st.session_state:
+        st.session_state[ver_key] = 0
+
+    # ---------- عرض النتيجة ----------
+    result = st.session_state.get(result_key)
+
+    if result:
+        show_quiz_result(result, success_message)
+
+        if allow_retry:
+            if st.button("🔁 إعادة المحاولة", key=f"{player_key}_retry"):
+                st.session_state[result_key] = None
+                st.session_state[start_key] = None
+                st.session_state[ver_key] += 1
+                st.rerun()
+
+        return result
+
+    # ---------- شاشة البداية ----------
+    started_at = st.session_state.get(start_key)
+
+    if started_at is None:
+        if auto_start:
+            started_at = time.time()
+            st.session_state[start_key] = started_at
+        else:
+            with st.container(border=True):
+                st.markdown("### 📋 قبل أن تبدأ")
+                st.markdown(f"- عدد الأسئلة: **{total}**")
+
+                if time_limit:
+                    st.markdown(f"- مدة الاختبار: **{format_duration(time_limit)}**")
+                    st.warning("عند انتهاء الوقت يتوقف الاختبار وتُسجَّل إجاباتك تلقائيًا.")
+                else:
+                    st.markdown("- بدون وقت محدد")
+
+                if start_note:
+                    st.info(start_note)
+
+            if st.button("▶️ ابدأ الاختبار", key=f"{player_key}_begin"):
+                st.session_state[start_key] = time.time()
+                st.session_state[ver_key] += 1
+                st.rerun()
+
+            return None
+
+    ver = st.session_state[ver_key]
+    deadline = started_at + time_limit if time_limit else None
+
+    def radio_key(index):
+        return f"{player_key}_{ver}_q{index}"
+
+    def collect_answers():
+        return {i: st.session_state.get(radio_key(i)) for i in range(total)}
+
+    def finish(timed_out):
+        res = grade_quiz(questions, collect_answers())
+        res["timed_out"] = timed_out
+        st.session_state[result_key] = res
+        st.session_state[start_key] = None
+
+        if on_finish:
+            try:
+                on_finish(res)
+            except Exception as e:
+                res["save_error"] = str(e)
+
+        st.rerun()
+
+    # انتهى الوقت: سجّل الإجابات تلقائيًا
+    if deadline and time.time() >= deadline:
+        finish(True)
+
+    # ---------- أثناء الاختبار ----------
+    if deadline:
+        quiz_timer(deadline)
+
+    if shared_image:
+        show_b64_image(shared_image, caption="🖼️ صورة الاختبار")
+
+    for i, q in enumerate(questions):
+        render_quiz_question_card(i + 1, q["question"], q.get("image_b64"))
+
+        st.radio(
+            "اختر الجواب:",
+            options=list(range(len(q["choices"]))),
+            format_func=lambda idx, choices=q["choices"]: choices[idx],
+            index=None,
+            key=radio_key(i)
+        )
+
+    answered_count = sum(1 for value in collect_answers().values() if value is not None)
+    st.caption(f"أجبت على {answered_count} من {total} أسئلة.")
+
+    if st.button("✅ إنهاء وإرسال الإجابات", key=f"{player_key}_submit"):
+        finish(False)
+
+    return None
+
+
 # =========================
 # Session State
 # =========================
@@ -1642,11 +2004,17 @@ if "account" not in st.session_state:
 if "account_type" not in st.session_state:
     st.session_state.account_type = None
 
-if "quiz_questions" not in st.session_state:
-    st.session_state.quiz_questions = []
+if "quiz_data" not in st.session_state:
+    st.session_state.quiz_data = None
 
 if "quiz_version" not in st.session_state:
     st.session_state.quiz_version = 0
+
+if "quiz_topic_saved" not in st.session_state:
+    st.session_state.quiz_topic_saved = ""
+
+if "active_class_id" not in st.session_state:
+    st.session_state.active_class_id = None
 
 
 # =========================
@@ -1773,9 +2141,7 @@ st.markdown(
 )
 
 if st.button("تسجيل الخروج"):
-    st.session_state.account = None
-    st.session_state.account_type = None
-    st.session_state.quiz_questions = []
+    st.session_state.clear()
     st.rerun()
 
 
@@ -1788,7 +2154,7 @@ if account_type == "teacher":
         <div class="teacher-card">
             <div class="teacher-title">🧑‍🏫 لوحة الأستاذ / المؤطر</div>
             <div class="small-note">
-                يمكنك إنشاء أقسام للدعم، إرسال Quiz، الدردشة مع التلاميذ أو المتدربين، ومتابعة النتائج.
+                يمكنك إنشاء أقسام للدعم، إرسال Quiz بالصور والتوقيت، الدردشة مع التلاميذ أو المتدربين، ومتابعة النتائج.
             </div>
         </div>
         """,
@@ -1957,32 +2323,80 @@ if account_type == "teacher":
 
             if question_creation_mode == "توليد تلقائي بواسطة AI":
                 quiz_count = st.selectbox("عدد الأسئلة:", [3, 5, 10])
+                question_total = quiz_count
 
                 avoid_repeat = st.checkbox(
                     "تجنّب تكرار أسئلة Quiz السابقة لنفس القسم والموضوع",
                     value=True
                 )
 
-                st.info(
-                    "عند تفعيل هذا الخيار، سيحاول التطبيق إنشاء أسئلة جديدة مختلفة عن الأسئلة السابقة."
-                )
-
             else:
-                st.markdown("## ✍️ كتابة الأسئلة يدويًا")
-
-                manual_count = st.selectbox(
+                question_total = st.selectbox(
                     "عدد الأسئلة التي تريد كتابتها:",
-                    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+                    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                    index=4
                 )
+
+            # ---------- توقيت Quiz ----------
+            st.markdown("### ⏱️ توقيت Quiz")
+
+            timer_mode = st.radio(
+                "اختر التوقيت:",
+                ["بدون توقيت", "تلقائي", "مخصص"],
+                horizontal=True,
+                key="quiz_timer_mode"
+            )
+
+            time_limit_seconds = None
+
+            if timer_mode == "تلقائي":
+                time_limit_seconds = question_total * SECONDS_PER_QUESTION
+                st.caption("التوقيت التلقائي: 5 أسئلة = 30 ثانية، 10 أسئلة = دقيقة واحدة.")
+
+            elif timer_mode == "مخصص":
+                time_limit_seconds = st.number_input(
+                    "المدة الكلية بالثواني:",
+                    min_value=10,
+                    max_value=7200,
+                    value=max(10, question_total * SECONDS_PER_QUESTION),
+                    step=10,
+                    key=f"custom_time_{question_total}"
+                )
+
+            if time_limit_seconds:
+                st.info(f"⏱️ مدة Quiz: {format_duration(time_limit_seconds)} — عند انتهائها تُسجَّل إجابات التلميذ تلقائيًا.")
+
+            # ---------- صورة عامة ----------
+            shared_image_file = st.file_uploader(
+                "🖼️ صورة للـ Quiz (اختياري) — مثل نص أو رسم تعتمد عليه الأسئلة:",
+                type=ALLOWED_IMAGE_TYPES,
+                key="quiz_shared_image"
+            )
+
+            if shared_image_file is not None:
+                st.image(shared_image_file, width=250)
+
+            # ---------- الأسئلة اليدوية ----------
+            if question_creation_mode == "كتابة الأسئلة يدويًا":
+                st.markdown("## ✍️ كتابة الأسئلة يدويًا")
 
                 manual_questions = []
 
-                for i in range(manual_count):
+                for i in range(question_total):
                     with st.expander(f"السؤال {i + 1}", expanded=(i == 0)):
                         question_text = st.text_area(
                             f"نص السؤال {i + 1}:",
                             key=f"manual_question_text_{i}"
                         )
+
+                        question_image = st.file_uploader(
+                            "🖼️ صورة لهذا السؤال (اختياري):",
+                            type=ALLOWED_IMAGE_TYPES,
+                            key=f"manual_image_{i}"
+                        )
+
+                        if question_image is not None:
+                            st.image(question_image, width=220)
 
                         choice_1 = st.text_input(
                             "الاختيار 1:",
@@ -2032,55 +2446,82 @@ if account_type == "teacher":
                                 choice_4
                             ],
                             "answer_index": answer_index,
-                            "explanation": explanation
+                            "explanation": explanation,
+                            "image_file": question_image
                         })
+
+            else:
+                st.caption("💡 لإضافة صورة لكل سؤال على حدة، اختر «كتابة الأسئلة يدويًا».")
 
             if st.button("✨ إنشاء وإرسال Quiz"):
                 if not quiz_title.strip() or not quiz_topic.strip():
                     st.warning("اكتب عنوان Quiz والموضوع أولًا.")
                 else:
-                    try:
-                        if question_creation_mode == "كتابة الأسئلة يدويًا":
-                            incomplete = False
+                    incomplete = False
 
-                            for q in manual_questions:
-                                if not q["question"].strip():
+                    if question_creation_mode == "كتابة الأسئلة يدويًا":
+                        for q in manual_questions:
+                            if not q["question"].strip():
+                                incomplete = True
+
+                            for choice in q["choices"]:
+                                if not choice.strip():
                                     incomplete = True
 
-                                for choice in q["choices"]:
-                                    if not choice.strip():
-                                        incomplete = True
+                            if not q["explanation"].strip():
+                                incomplete = True
 
-                                if not q["explanation"].strip():
-                                    incomplete = True
+                    if incomplete:
+                        st.warning("أكمل جميع الأسئلة والاختيارات والشرح قبل الإرسال.")
+                    else:
+                        try:
+                            with st.spinner("جاري إنشاء Quiz وإرساله للقسم..."):
+                                final_manual = None
 
-                            if incomplete:
-                                st.warning("أكمل جميع الأسئلة والاختيارات والشرح قبل الإرسال.")
-                                st.stop()
+                                if manual_questions:
+                                    final_manual = []
 
-                        with st.spinner("جاري إنشاء Quiz وإرساله للقسم..."):
-                            ok, result = create_teacher_quiz(
-                                account["id"],
-                                selected_class["id"],
-                                quiz_title,
-                                quiz_topic,
-                                quiz_language,
-                                school_cycle,
-                                school_level,
-                                subject,
-                                count=quiz_count,
-                                manual_questions=manual_questions,
-                                avoid_repeat=avoid_repeat
-                            )
+                                    for q in manual_questions:
+                                        item = {
+                                            key: value
+                                            for key, value in q.items()
+                                            if key != "image_file"
+                                        }
 
-                            if ok:
-                                st.success("تم إنشاء Quiz وإرساله بنجاح.")
-                            else:
-                                st.error(result)
+                                        if q.get("image_file") is not None:
+                                            item["image_b64"] = image_to_b64(q["image_file"])
 
-                    except Exception as e:
-                        st.error("حدث خطأ أثناء إنشاء Quiz.")
-                        st.code(str(e))
+                                        final_manual.append(item)
+
+                                shared_b64 = None
+
+                                if shared_image_file is not None:
+                                    shared_b64 = image_to_b64(shared_image_file)
+
+                                ok, result = create_teacher_quiz(
+                                    account["id"],
+                                    selected_class["id"],
+                                    quiz_title,
+                                    quiz_topic,
+                                    quiz_language,
+                                    school_cycle,
+                                    school_level,
+                                    subject,
+                                    count=quiz_count,
+                                    manual_questions=final_manual,
+                                    avoid_repeat=avoid_repeat,
+                                    time_limit_seconds=time_limit_seconds,
+                                    shared_image_b64=shared_b64
+                                )
+
+                                if ok:
+                                    st.success("تم إنشاء Quiz وإرساله بنجاح.")
+                                else:
+                                    st.error(result)
+
+                        except Exception as e:
+                            st.error("حدث خطأ أثناء إنشاء Quiz.")
+                            st.code(str(e))
 
     elif teacher_page == "نتائج التلاميذ":
         st.markdown("## 📊 نتائج التلاميذ / المتدربين")
@@ -2167,7 +2608,7 @@ if account_type == "teacher":
         <div class="footer">
             <div class="footer-icons">🇲🇦 📚 🤖 ✨</div>
             <strong>منصة الدعم الذكي</strong><br>
-            لوحة الأستاذ — أقسام الدعم، Quiz، دردشة القسم، وتتبع نتائج التلاميذ والمتدربين
+            لوحة الأستاذ — أقسام الدعم، Quiz بالصور والتوقيت، دردشة القسم، وتتبع نتائج التلاميذ والمتدربين
         </div>
         """,
         unsafe_allow_html=True
@@ -2179,17 +2620,209 @@ if account_type == "teacher":
 # =========================
 # لوحة التلميذ / المتدرب
 # =========================
-st.markdown(
-    """
-    <div class="section-card">
-        <div class="section-title">⚙️ لوحة المتعلم</div>
-        <div class="small-note">
-            استعمل المساعد التعليمي، تعلّم اللغات، ارفع صورة سؤال، حل Quiz، انضم إلى قسم دعم، تحدث مع الأستاذ، أو شاهد Quizzes من الأستاذ.
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True
+def render_student_quizzes(cls, account):
+    open_key = f"open_quiz_{cls['id']}"
+    open_id = st.session_state.get(open_key)
+
+    # ---------- فتح اختبار ----------
+    if open_id:
+        player_key = f"tq_{open_id}"
+        in_progress = st.session_state.get(f"{player_key}_start") is not None
+
+        if in_progress:
+            st.caption("⚠️ أنهِ الاختبار أولًا قبل الرجوع.")
+        else:
+            if st.button("⬅️ كل الاختبارات", key=f"back_quizzes_{cls['id']}"):
+                st.session_state[open_key] = None
+                st.rerun()
+
+        full = get_quiz_full(open_id)
+
+        if not full:
+            st.warning("لم يتم العثور على هذا الاختبار.")
+            return
+
+        row = full["row"]
+
+        st.markdown(f"### 🧠 {row['title']}")
+        st.caption(f"الموضوع: {row['topic']}")
+
+        existing = get_submission(open_id, account["id"])
+        note = None
+
+        if existing:
+            note = (
+                f'أنجزت هذا الاختبار من قبل ({existing["score"]}/{existing["total"]}). '
+                "إذا أعدته ستُستبدل نتيجتك."
+            )
+
+        def save_teacher_quiz_result(res):
+            save_submission(
+                open_id,
+                account["id"],
+                res["score"],
+                res["total"],
+                result_to_answers_json(res)
+            )
+
+        run_quiz_player(
+            player_key,
+            full["quiz"],
+            on_finish=save_teacher_quiz_result,
+            start_note=note,
+            success_message="تم إرسال نتيجتك للأستاذ بنجاح."
+        )
+        return
+
+    # ---------- قائمة الاختبارات ----------
+    try:
+        quizzes = get_class_quizzes(cls["id"])
+        submissions = get_student_submissions_map(account["id"], [q["id"] for q in quizzes])
+    except Exception as e:
+        st.error("حدث خطأ أثناء جلب الاختبارات.")
+        st.code(str(e))
+        return
+
+    if not quizzes:
+        st.info("لا توجد اختبارات في هذا القسم بعد.")
+        return
+
+    for quiz in quizzes:
+        sub = submissions.get(quiz["id"])
+
+        with st.container(border=True):
+            st.markdown(f"### 🧠 {quiz['title']}")
+            st.caption(f"الموضوع: {quiz['topic']} | {quiz['created_at'][:10]}")
+
+            if sub:
+                st.success(f"✅ أنجزته: {sub['score']}/{sub['total']}")
+            else:
+                st.info("🆕 لم تنجزه بعد")
+
+            label = "▶️ فتح الاختبار" if not sub else "🔁 فتح / إعادة"
+
+            if st.button(label, key=f"open_quiz_btn_{quiz['id']}"):
+                st.session_state[open_key] = quiz["id"]
+                st.rerun()
+
+
+def render_student_class_view(cls, account):
+    if st.button("⬅️ رجوع إلى الرئيسية", key=f"back_home_{cls['id']}"):
+        st.session_state.active_class_id = None
+        st.rerun()
+
+    st.markdown(f"## 🏫 {cls['class_name']}")
+    st.caption(
+        format_school_context(
+            cls.get("school_cycle", "غير محدد"),
+            cls.get("school_level", "غير محدد"),
+            cls.get("subject", "غير محددة")
+        )
+    )
+
+    section = st.radio(
+        "القسم:",
+        ["🧠 الاختبارات", "💬 الدردشة"],
+        horizontal=True,
+        key=f"class_section_{cls['id']}",
+        label_visibility="collapsed"
+    )
+
+    if section == "🧠 الاختبارات":
+        render_student_quizzes(cls, account)
+    else:
+        render_class_chat(cls, "student", account)
+
+    with st.expander("⚙️ خيارات القسم"):
+        st.caption(f"كود القسم: {cls['class_code']}")
+
+        confirm_leave_class = st.checkbox(
+            f"أؤكد أنني أريد الخروج من القسم: {cls['class_name']}",
+            key=f"confirm_leave_class_{cls['id']}"
+        )
+
+        if st.button("🚪 الخروج من هذا القسم", key=f"leave_class_{cls['id']}"):
+            if not confirm_leave_class:
+                st.warning("فعّل خانة التأكيد أولًا قبل الخروج من القسم.")
+            else:
+                ok, msg = leave_class(account["id"], cls["id"])
+
+                if ok:
+                    st.session_state.active_class_id = None
+                    st.success(msg)
+                    time.sleep(0.5)
+                    st.rerun()
+                else:
+                    st.error(msg)
+
+
+try:
+    student_classes = get_student_classes(account["id"])
+except Exception as e:
+    student_classes = []
+    st.error("حدث خطأ أثناء جلب أقسامك.")
+    st.code(str(e))
+
+active_class = next(
+    (c for c in student_classes if c["id"] == st.session_state.active_class_id),
+    None
 )
+
+# ---------- صفحة القسم المفتوح ----------
+if active_class:
+    render_student_class_view(active_class, account)
+    st.markdown(FOOTER_HTML, unsafe_allow_html=True)
+    st.stop()
+
+
+# ---------- الصفحة الرئيسية للتلميذ ----------
+st.markdown("## 🏫 أقسامي")
+
+if not student_classes:
+    st.info("لم تنضم إلى أي قسم بعد. اكتب كود القسم الذي أعطاه لك الأستاذ بالأسفل.")
+else:
+    for cls in student_classes:
+        with st.container(border=True):
+            st.markdown(f"### {cls['class_name']}")
+            st.caption(
+                format_school_context(
+                    cls.get("school_cycle", "غير محدد"),
+                    cls.get("school_level", "غير محدد"),
+                    cls.get("subject", "غير محددة")
+                )
+            )
+
+            if st.button("📂 دخول القسم (اختبارات + دردشة)", key=f"open_class_{cls['id']}"):
+                st.session_state.active_class_id = cls["id"]
+                st.rerun()
+
+with st.expander("➕ الانضمام إلى قسم جديد", expanded=not student_classes):
+    join_code = st.text_input(
+        "اكتب كود القسم:",
+        key="join_class_code",
+        placeholder="مثال: AB12CD"
+    )
+
+    if st.button("الانضمام إلى القسم", key="join_class_button"):
+        if not join_code.strip():
+            st.warning("اكتب كود القسم أولًا.")
+        else:
+            try:
+                ok, result = join_class(account["id"], join_code)
+
+                if ok:
+                    st.session_state.active_class_id = result["id"]
+                    st.rerun()
+                else:
+                    st.warning(result)
+
+            except Exception as e:
+                st.error("حدث خطأ أثناء الانضمام إلى القسم.")
+                st.code(str(e))
+
+
+st.markdown("---")
+st.markdown("## 🛠️ الخدمات")
 
 student_page = st.selectbox(
     "اختر الخدمة:",
@@ -2198,26 +2831,27 @@ student_page = st.selectbox(
         "تعلّم اللغات",
         "سؤال بصورة",
         "Quiz Mode",
-        "الانضمام إلى قسم",
-        "Quizzes من الأستاذ",
-        "دردشة القسم",
         "سجل أسئلتي"
     ]
 )
 
-language = st.selectbox(
-    "اختر اللغة:",
-    [
-        "العربية",
-        "الفرنسية",
-        "الإنجليزية",
-        "الدارجة المغربية"
-    ]
-)
+language = "العربية"
+school_cycle, school_level, subject = "", "", ""
+
+if student_page != "سجل أسئلتي":
+    language = st.selectbox(
+        "لغة الشرح والأجوبة:",
+        [
+            "العربية",
+            "الفرنسية",
+            "الإنجليزية",
+            "الدارجة المغربية"
+        ]
+    )
 
 if student_page == "تعلّم اللغات":
     school_cycle, school_level, subject = "قسم اللغات", "-", "-"
-else:
+elif student_page != "سجل أسئلتي":
     school_cycle, school_level, subject = school_context_selector("student_context")
 
 
@@ -2282,212 +2916,6 @@ if student_page == "سجل أسئلتي":
     except Exception as e:
         st.error("حدث خطأ أثناء جلب السجل.")
         st.code(str(e))
-
-
-# =========================
-# الانضمام إلى قسم
-# =========================
-elif student_page == "الانضمام إلى قسم":
-    st.markdown("## 🏫 الانضمام إلى قسم دعم")
-
-    code = st.text_input("اكتب كود القسم الذي أعطاه لك الأستاذ:")
-
-    if st.button("الانضمام إلى القسم"):
-        if not code.strip():
-            st.warning("اكتب كود القسم أولًا.")
-        else:
-            try:
-                ok, result = join_class(account["id"], code)
-
-                if ok:
-                    st.success(f'تم الانضمام إلى القسم: {result["class_name"]}')
-                else:
-                    st.warning(result)
-
-            except Exception as e:
-                st.error("حدث خطأ أثناء الانضمام إلى القسم.")
-                st.code(str(e))
-
-    st.markdown("## أقسامي")
-
-    classes = get_student_classes(account["id"])
-
-    if not classes:
-        st.info("لم تنضم إلى أي قسم بعد.")
-    else:
-        for cls in classes:
-            with st.container(border=True):
-                st.markdown(f"### {cls['class_name']}")
-
-                st.caption(
-                    format_school_context(
-                        cls.get("school_cycle", "غير محدد"),
-                        cls.get("school_level", "غير محدد"),
-                        cls.get("subject", "غير محددة")
-                    )
-                )
-
-                st.caption(f"كود القسم: {cls['class_code']}")
-
-                st.markdown("---")
-                st.markdown("### 🚪 الخروج من القسم")
-
-                confirm_leave_class = st.checkbox(
-                    f"أؤكد أنني أريد الخروج من القسم: {cls['class_name']}",
-                    key=f"confirm_leave_class_{cls['id']}"
-                )
-
-                if st.button(
-                    "🚪 الخروج من هذا القسم",
-                    key=f"leave_class_{cls['id']}"
-                ):
-                    if not confirm_leave_class:
-                        st.warning("فعّل خانة التأكيد أولًا قبل الخروج من القسم.")
-                    else:
-                        ok, msg = leave_class(
-                            account["id"],
-                            cls["id"]
-                        )
-
-                        if ok:
-                            st.success(msg)
-                            time.sleep(0.5)
-                            st.rerun()
-                        else:
-                            st.error(msg)
-
-
-# =========================
-# Quizzes من الأستاذ
-# =========================
-elif student_page == "Quizzes من الأستاذ":
-    st.markdown("## 🧑‍🏫 Quizzes من الأستاذ")
-
-    quizzes = get_student_teacher_quizzes(account["id"])
-
-    if not quizzes:
-        st.info("لا توجد اختبارات من الأستاذ بعد. تأكد أنك منضم إلى قسم.")
-    else:
-        quiz_labels = {
-            f'{quiz["title"]} — {quiz["created_at"][:10]}': quiz
-            for quiz in quizzes
-        }
-
-        selected_quiz_label = st.selectbox("اختر Quiz:", list(quiz_labels.keys()))
-        selected_quiz = quiz_labels[selected_quiz_label]
-
-        existing_submission = get_submission(selected_quiz["id"], account["id"])
-
-        st.markdown(f"### {selected_quiz['title']}")
-        st.caption(
-            f"{selected_quiz.get('school_cycle', '')} | "
-            f"{selected_quiz.get('school_level', '')} | "
-            f"{selected_quiz.get('subject', '')}"
-        )
-        st.caption(f"الموضوع: {selected_quiz['topic']}")
-
-        if existing_submission:
-            st.success(
-                f'لقد أجبت على هذا Quiz من قبل. درجتك: {existing_submission["score"]}/{existing_submission["total"]}'
-            )
-
-        questions_data = selected_quiz["questions_json"]
-
-        if isinstance(questions_data, str):
-            questions_data = json.loads(questions_data)
-
-        questions = questions_data.get("questions", [])
-
-        student_answers = []
-
-        for i, q in enumerate(questions):
-            render_quiz_question_card(i + 1, q["question"])
-
-            answer = st.radio(
-                "اختر الجواب:",
-                q["choices"],
-                key=f'teacher_quiz_{selected_quiz["id"]}_{i}'
-            )
-
-            selected_index = q["choices"].index(answer)
-            student_answers.append(selected_index)
-
-        if st.button("✅ إرسال Quiz للأستاذ"):
-            score = 0
-            answers_json = []
-
-            st.markdown("## النتيجة")
-
-            for i, q in enumerate(questions):
-                correct_index = int(q["answer_index"])
-                selected_index = student_answers[i]
-                is_correct = selected_index == correct_index
-
-                if is_correct:
-                    score += 1
-
-                render_quiz_result_card(
-                    i + 1,
-                    q["question"],
-                    q["choices"][selected_index],
-                    q["choices"][correct_index],
-                    q["explanation"],
-                    is_correct
-                )
-
-                answers_json.append({
-                    "question": q["question"],
-                    "student_answer": q["choices"][selected_index],
-                    "correct_answer": q["choices"][correct_index],
-                    "is_correct": is_correct,
-                    "explanation": q["explanation"]
-                })
-
-            total = len(questions)
-            render_score_card(score, total)
-
-            try:
-                save_submission(
-                    selected_quiz["id"],
-                    account["id"],
-                    score,
-                    total,
-                    answers_json
-                )
-                st.success("تم إرسال نتيجتك للأستاذ بنجاح.")
-            except Exception as e:
-                st.error("حدث خطأ أثناء إرسال النتيجة للأستاذ.")
-                st.code(str(e))
-
-
-# =========================
-# دردشة القسم
-# =========================
-elif student_page == "دردشة القسم":
-    st.markdown("## 💬 دردشة القسم")
-
-    classes = get_student_classes(account["id"])
-
-    if not classes:
-        st.info("أنت غير منضم لأي قسم بعد. أدخل كود القسم أولًا.")
-    else:
-        class_labels = {
-            class_label(cls): cls
-            for cls in classes
-        }
-
-        selected_label = st.selectbox(
-            "اختر القسم:",
-            list(class_labels.keys())
-        )
-
-        selected_class = class_labels[selected_label]
-
-        render_class_chat(
-            selected_class,
-            "student",
-            account
-        )
 
 
 # =========================
@@ -2589,21 +3017,20 @@ elif student_page == "سؤال بصورة":
 
     uploaded_image = st.file_uploader(
         "ارفع صورة السؤال أو التمرين:",
-        type=["png", "jpg", "jpeg", "webp"],
+        type=ALLOWED_IMAGE_TYPES,
         key="image_question_uploader"
     )
 
     if uploaded_image is not None:
         file_size_mb = uploaded_image.size / (1024 * 1024)
 
-        if file_size_mb > 8:
-            st.warning("الصورة كبيرة جدًا. حاول رفع صورة أقل من 8MB.")
+        if file_size_mb > MAX_IMAGE_MB:
+            st.warning(f"الصورة كبيرة جدًا. حاول رفع صورة أقل من {MAX_IMAGE_MB}MB.")
         else:
             st.success("تم رفع الصورة بنجاح ✅")
             st.image(
                 uploaded_image,
-                caption="الصورة المرفوعة",
-                use_container_width=True
+                caption="الصورة المرفوعة"
             )
     else:
         st.info("اضغط على Upload واختر صورة من هاتفك.")
@@ -2617,8 +3044,8 @@ elif student_page == "سؤال بصورة":
     if st.button("🔍 حلل الصورة وأجب"):
         if uploaded_image is None:
             st.warning("ارفع الصورة أولًا ثم اضغط على الزر.")
-        elif uploaded_image.size / (1024 * 1024) > 8:
-            st.warning("الصورة كبيرة جدًا. حاول رفع صورة أقل من 8MB.")
+        elif uploaded_image.size / (1024 * 1024) > MAX_IMAGE_MB:
+            st.warning(f"الصورة كبيرة جدًا. حاول رفع صورة أقل من {MAX_IMAGE_MB}MB.")
         elif not image_question.strip():
             st.warning("اكتب سؤالك حول الصورة أولًا.")
         else:
@@ -2685,6 +3112,11 @@ elif student_page == "Quiz Mode":
         [3, 5, 10]
     )
 
+    use_timer = st.checkbox(
+        "⏱️ تفعيل المؤقت (5 أسئلة = 30 ثانية، 10 أسئلة = دقيقة)",
+        key="personal_quiz_timer"
+    )
+
     if st.button("✨ إنشاء Quiz"):
         if quiz_topic.strip() == "":
             st.warning("اكتب موضوع الاختبار أولًا.")
@@ -2703,7 +3135,13 @@ elif student_page == "Quiz Mode":
                     answer_text = generate_with_retry(prompt)
                     quiz_data = extract_json(answer_text)
 
-                    st.session_state.quiz_questions = quiz_data["questions"]
+                    new_quiz = {"questions": quiz_data["questions"]}
+
+                    if use_timer:
+                        new_quiz["time_limit_seconds"] = len(new_quiz["questions"]) * SECONDS_PER_QUESTION
+
+                    st.session_state.quiz_data = new_quiz
+                    st.session_state.quiz_topic_saved = quiz_topic
                     st.session_state.quiz_version += 1
 
                     st.success("تم إنشاء الاختبار بنجاح. أجب عن الأسئلة بالأسفل.")
@@ -2713,84 +3151,45 @@ elif student_page == "Quiz Mode":
                     st.write("تفاصيل الخطأ:")
                     st.code(str(e))
 
-    if st.session_state.quiz_questions:
+    if st.session_state.quiz_data:
         st.markdown("## 📝 الأسئلة")
 
-        user_answers = []
-
-        for i, q in enumerate(st.session_state.quiz_questions):
-            render_quiz_question_card(i + 1, q["question"])
-
-            answer = st.radio(
-                "اختر الجواب:",
-                q["choices"],
-                key=f"question_{st.session_state.quiz_version}_{i}"
-            )
-
-            selected_index = q["choices"].index(answer)
-            user_answers.append(selected_index)
-
-        if st.button("✅ تصحيح Quiz"):
-            score = 0
+        def save_personal_quiz_result(res):
             result_text = ""
 
-            st.markdown("## 🏆 النتيجة")
-
-            for i, q in enumerate(st.session_state.quiz_questions):
-                correct_index = int(q["answer_index"])
-                selected_index = user_answers[i]
-                is_correct = selected_index == correct_index
-
-                if is_correct:
-                    score += 1
-                    status = "صحيح"
-                else:
-                    status = "خطأ"
-
-                render_quiz_result_card(
-                    i + 1,
-                    q["question"],
-                    q["choices"][selected_index],
-                    q["choices"][correct_index],
-                    q["explanation"],
-                    is_correct
-                )
-
+            for i, item in enumerate(res["details"]):
+                status = "صحيح" if item["is_correct"] else "خطأ"
                 result_text += f"""
-السؤال {i + 1}: {q["question"]}
-جواب المتعلم: {q["choices"][selected_index]}
-الجواب الصحيح: {q["choices"][correct_index]}
+السؤال {i + 1}: {item["question"]}
+جواب المتعلم: {item["student_answer"]}
+الجواب الصحيح: {item["correct_answer"]}
 النتيجة: {status}
-الشرح: {q["explanation"]}
+الشرح: {item["explanation"]}
 
 """
 
-            total = len(st.session_state.quiz_questions)
-            percentage = int((score / total) * 100)
+            save_interaction(
+                account["id"],
+                "Quiz Mode",
+                language,
+                school_cycle,
+                school_level,
+                subject,
+                st.session_state.quiz_topic_saved,
+                f'الدرجة: {res["score"]}/{res["total"]}\n\n{result_text}'
+            )
 
-            render_score_card(score, total)
-
-            if percentage >= 80:
-                st.balloons()
-
-            try:
-                save_interaction(
-                    account["id"],
-                    "Quiz Mode",
-                    language,
-                    school_cycle,
-                    school_level,
-                    subject,
-                    quiz_topic,
-                    f"الدرجة: {score}/{total}\n\n{result_text}"
-                )
-                st.success("تم حفظ نتيجة Quiz في سجلك.")
-            except Exception as e:
-                st.warning("تم التصحيح، لكن لم يتم حفظ النتيجة.")
-                st.code(str(e))
+        run_quiz_player(
+            f"pq_{st.session_state.quiz_version}",
+            st.session_state.quiz_data,
+            on_finish=save_personal_quiz_result,
+            auto_start=True,
+            allow_retry=True,
+            success_message="تم حفظ نتيجة Quiz في سجلك."
+        )
 
     if st.button("🗑️ مسح Quiz"):
-        st.session_state.quiz_questions = []
+        st.session_state.quiz_data = None
         st.session_state.quiz_version += 1
         st.rerun()
 
@@ -2888,15 +3287,4 @@ else:
 # =========================
 # الفوتر
 # =========================
-st.markdown(
-    """
-    <div class="footer">
-        <div class="footer-icons">🇲🇦 📚 🤖 ✨</div>
-        <strong>منصة الدعم الذكي</strong><br>
-        دعم تعليمي للابتدائي، الإعدادي، والتكوين المهني: سؤال بصورة، تعلّم اللغات، دردشة القسم، أقسام، Quizzes، نتائج، ومساعد تعليمي ذكي<br>
-        تم إنشاؤه باستعمال Streamlit و Google Gemini API و Supabase<br>
-        <small style="opacity: 0.7;">© 2026 - جميع الحقوق محفوظة</small>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+st.markdown(FOOTER_HTML, unsafe_allow_html=True)
