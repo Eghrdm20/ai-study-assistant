@@ -11,10 +11,12 @@ import hashlib
 import random
 import string
 import streamlit as st
+import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 from google import genai
 from google.genai import types
 from supabase import create_client
+from speech_utils import MULTILINGUAL_VOICE_OPTIONS, SPEECH_LANGUAGE_TAGS, build_speech_player_html
 
 
 # =========================
@@ -2276,10 +2278,24 @@ def image_quiz_inputs(prefix):
 # =========================
 # دوال عرض
 # =========================
-def render_answer_card(title, content):
+def render_speech_player(content, speech_language):
+    components.html(
+        build_speech_player_html(
+            content,
+            default_voice=SPEECH_LANGUAGE_TAGS[speech_language],
+            voice_options=MULTILINGUAL_VOICE_OPTIONS,
+            ui_language="ar",
+        ),
+        height=100,
+        scrolling=False,
+    )
+
+
+def render_answer_card(title, content, speech_language):
     with st.container(border=True):
         st.markdown(f"## {title}")
         st.markdown(content)
+        render_speech_player(content, speech_language)
 
 
 def render_quiz_question_card(number, question, image_b64=None):
@@ -3821,6 +3837,11 @@ if student_page == "سجل أسئلتي":
 
                     st.markdown("**الجواب:**")
                     st.write(item["answer"])
+                    speech_language = item.get("language")
+                    if speech_language in SPEECH_LANGUAGE_TAGS:
+                        render_speech_player(item["answer"], speech_language)
+                    else:
+                        st.info("لا يتوفر صوت قراءة لهذه اللغة.")
 
                     st.caption(
                         f'{item.get("school_cycle", "")} | '
@@ -3893,7 +3914,8 @@ elif student_page == "تعلّم اللغات":
 
                     render_answer_card(
                         f"🌍 {target_lang} — {activity}",
-                        answer_text
+                        answer_text,
+                        speech_language=language,
                     )
 
                     save_interaction(
@@ -3980,7 +4002,7 @@ elif student_page == "سؤال بصورة":
                         uploaded_image
                     )
 
-                    render_answer_card("📷 الجواب عن الصورة", answer_text)
+                    render_answer_card("📷 الجواب عن الصورة", answer_text, language)
 
                     save_interaction(
                         account["id"],
@@ -4230,7 +4252,7 @@ else:
 
                     answer_text = generate_with_retry(prompt)
 
-                    render_answer_card("📌 الجواب", answer_text)
+                    render_answer_card("📌 الجواب", answer_text, language)
 
                     save_interaction(
                         account["id"],

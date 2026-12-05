@@ -1,4 +1,9 @@
-from english_app import build_prompt, build_speech_player_html, prepare_speech_text
+from english_app import build_prompt
+from speech_utils import (
+    MULTILINGUAL_VOICE_OPTIONS,
+    build_speech_player_html,
+    prepare_speech_text,
+)
 
 
 def test_build_prompt_includes_level_activity_and_topic():
@@ -26,3 +31,16 @@ def test_speech_player_escapes_script_content_and_offers_english_voices():
     assert "en-US" in player
     assert "en-GB" in player
     assert "SpeechSynthesisUtterance" in player
+
+
+def test_speech_player_selects_arabic_voice_for_rtl_ui():
+    player = build_speech_player_html(
+        "مرحبا",
+        default_voice="ar-MA",
+        voice_options=MULTILINGUAL_VOICE_OPTIONS,
+        ui_language="ar",
+    )
+
+    assert 'value="ar-MA" selected' in player
+    assert '<html lang="ar">' in player
+    assert "direction: rtl" in player
