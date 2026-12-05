@@ -1,4 +1,4 @@
-from english_app import build_prompt
+from english_app import build_prompt, build_speech_player_html, prepare_speech_text
 
 
 def test_build_prompt_includes_level_activity_and_topic():
@@ -8,3 +8,21 @@ def test_build_prompt_includes_level_activity_and_topic():
     assert "Activity: Generate a quiz" in prompt
     assert "present perfect" in prompt
     assert "exactly 5 questions" in prompt
+
+
+def test_prepare_speech_text_removes_markdown_formatting():
+    text = prepare_speech_text(
+        "## Key idea\n\n**Bold** and *italic*, `code`.\n- First item\n1. Second item"
+    )
+
+    assert text == "Key idea. Bold and italic, code. First item. Second item"
+
+
+def test_speech_player_escapes_script_content_and_offers_english_voices():
+    player = build_speech_player_html("10 < 20")
+
+    assert "</script><script>" not in player
+    assert "\\u003c" in player
+    assert "en-US" in player
+    assert "en-GB" in player
+    assert "SpeechSynthesisUtterance" in player

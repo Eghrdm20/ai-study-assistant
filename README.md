@@ -7,6 +7,7 @@ An AI-powered English-learning app built with Streamlit, Google Gemini, and Supa
 - CEFR levels A1-C2
 - English explanations, corrections, vocabulary, conversation practice, quizzes, and summaries
 - Gemini-powered lesson generation
+- Browser-based read-aloud playback for generated lessons and saved history
 - Optional Supabase history storage
 - Simple Streamlit interface
 
