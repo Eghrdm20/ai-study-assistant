@@ -36,17 +36,17 @@ st.markdown(
     @import url('https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;600;700;800;900&family=Tajawal:wght@400;500;700;800&display=swap');
 
     :root {
-        --bg: #ffffff;
-        --soft-bg: #f7f9fc;
+        --bg: #f4f7fb;
+        --soft-bg: #eef4f8;
         --card: #ffffff;
-        --text: #1f2937;
-        --muted: #667085;
-        --red: #b11226;
-        --green: #006233;
-        --blue: #2563eb;
-        --gold: #d4af37;
-        --border: #e5e7eb;
-        --shadow: rgba(17, 24, 39, 0.08);
+        --text: #172b3a;
+        --muted: #607184;
+        --red: #b42336;
+        --green: #12836b;
+        --blue: #3566d6;
+        --gold: #e5a83b;
+        --border: #dce5ed;
+        --shadow: rgba(19, 41, 61, 0.07);
     }
 
     html, body, [class*="css"] {
@@ -56,50 +56,75 @@ st.markdown(
     }
 
     .stApp {
-        background: linear-gradient(180deg, #ffffff 0%, #f7f9fc 100%);
+        background:
+            radial-gradient(ellipse at 85% 0%, rgba(53, 102, 214, 0.08), transparent 34rem),
+            linear-gradient(180deg, #fbfcfe 0%, var(--bg) 100%);
         color: var(--text);
     }
 
     .block-container {
-        max-width: 920px;
-        padding-top: 1.5rem;
+        max-width: 1080px;
+        padding-top: 2rem;
         padding-bottom: 3rem;
     }
 
     .hero {
-        background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
-        border: 2px solid var(--border);
-        border-top: 5px solid var(--green);
-        border-radius: 26px;
-        padding: 2.2rem 1.6rem;
+        position: relative;
+        overflow: hidden;
+        background: linear-gradient(125deg, #17344b 0%, #126d60 100%);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-top: 5px solid var(--gold);
+        border-radius: 24px;
+        padding: 2.4rem 2rem;
         margin-bottom: 1.5rem;
-        box-shadow: 0 12px 30px var(--shadow);
+        box-shadow: 0 16px 36px rgba(19, 41, 61, 0.16);
+    }
+
+    .hero::after {
+        position: absolute;
+        top: -110px;
+        left: -75px;
+        z-index: 0;
+        width: 260px;
+        height: 260px;
+        border: 1px solid rgba(255, 255, 255, 0.13);
+        border-radius: 50%;
+        box-shadow: 0 0 0 28px rgba(255, 255, 255, 0.035), 0 0 0 58px rgba(255, 255, 255, 0.025);
+        content: "";
+        pointer-events: none;
+    }
+
+    .hero > * {
+        position: relative;
+        z-index: 1;
     }
 
     .hero-badge {
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        background: #ecfdf3;
-        color: var(--green);
-        padding: 8px 16px;
+        background: rgba(255, 255, 255, 0.12);
+        color: #e5fff5;
+        padding: 7px 14px;
         border-radius: 999px;
         font-weight: 800;
         font-size: 13px;
         margin-bottom: 14px;
-        border: 1px solid #bbf7d0;
+        border: 1px solid rgba(255, 255, 255, 0.2);
     }
 
     .hero h1 {
         font-size: clamp(30px, 6vw, 46px);
         font-weight: 900;
-        color: var(--text);
+        color: #ffffff;
         margin: 0 0 12px;
         line-height: 1.3;
+        letter-spacing: -0.035em;
     }
 
     .hero p {
-        color: var(--muted);
+        max-width: 760px;
+        color: rgba(255, 255, 255, 0.84);
         font-size: 16px;
         line-height: 2;
         margin: 0;
@@ -111,10 +136,10 @@ st.markdown(
     .welcome-card {
         background: var(--card);
         border: 1px solid var(--border);
-        border-radius: 22px;
+        border-radius: 18px;
         padding: 22px;
         margin: 18px 0;
-        box-shadow: 0 8px 24px var(--shadow);
+        box-shadow: 0 6px 20px var(--shadow);
     }
 
     .section-card {
@@ -132,6 +157,64 @@ st.markdown(
 
     .welcome-card {
         border-top: 4px solid var(--gold);
+    }
+
+    .student-home-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.5rem;
+        margin: 1.25rem 0 1rem;
+        padding: 1.25rem 1.5rem;
+        border: 1px solid var(--border);
+        border-right: 4px solid var(--blue);
+        border-radius: 18px;
+        background: linear-gradient(110deg, #ffffff 0%, #f4f8ff 100%);
+        box-shadow: 0 6px 20px var(--shadow);
+    }
+
+    .student-home-eyebrow {
+        margin-bottom: 0.2rem;
+        color: var(--green);
+        font-size: 13px;
+        font-weight: 800;
+    }
+
+    .student-home-header h2 {
+        margin: 0;
+        color: var(--text);
+        font-size: clamp(22px, 4vw, 29px);
+        font-weight: 900;
+    }
+
+    .student-home-header p {
+        margin: 0.35rem 0 0;
+        color: var(--muted);
+        font-size: 14px;
+    }
+
+    .student-home-count {
+        display: flex;
+        flex: 0 0 76px;
+        height: 76px;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #dcebe6;
+        border-radius: 20px;
+        background: #eef8f4;
+        color: var(--green);
+    }
+
+    .student-home-count strong {
+        font-size: 25px;
+        line-height: 1;
+    }
+
+    .student-home-count span {
+        margin-top: 0.35rem;
+        font-size: 12px;
+        font-weight: 700;
     }
 
     .section-title {
@@ -182,50 +265,58 @@ st.markdown(
     div[data-testid="stFileUploader"] label {
         color: var(--text) !important;
         font-weight: 800 !important;
-        font-size: 16px !important;
+        font-size: 15px !important;
     }
 
     textarea,
     input,
     div[data-baseweb="select"] > div {
         background: #ffffff !important;
-        border: 2px solid #e5e7eb !important;
-        border-radius: 14px !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 12px !important;
         color: var(--text) !important;
     }
 
     textarea:focus,
     input:focus {
         border-color: var(--blue) !important;
-        box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12) !important;
+        box-shadow: 0 0 0 4px rgba(53, 102, 214, 0.12) !important;
         outline: none !important;
     }
 
     .stButton > button {
-        background: linear-gradient(135deg, var(--blue) 0%, var(--green) 100%) !important;
+        background: linear-gradient(135deg, #3566d6 0%, #2f59b6 100%) !important;
         color: white !important;
         border: none !important;
-        border-radius: 16px !important;
-        padding: 0.8rem 1.3rem !important;
-        font-size: 17px !important;
+        border-radius: 13px !important;
+        padding: 0.75rem 1.2rem !important;
+        font-size: 16px !important;
         font-weight: 800 !important;
         width: 100% !important;
-        box-shadow: 0 8px 18px rgba(37, 99, 235, 0.18) !important;
+        box-shadow: 0 6px 14px rgba(53, 102, 214, 0.2) !important;
+        transition: transform 160ms ease, box-shadow 160ms ease;
     }
 
     .stButton > button:hover {
-        transform: translateY(-1px);
+        transform: translateY(-2px);
         color: #fffbe8 !important;
+        box-shadow: 0 9px 18px rgba(53, 102, 214, 0.25) !important;
     }
 
     div[role="radiogroup"] label,
     div[data-testid="stRadio"] label {
         background: #ffffff !important;
-        border: 2px solid #e5e7eb !important;
-        border-radius: 14px !important;
-        padding: 10px 14px !important;
-        margin-bottom: 8px !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 12px !important;
+        padding: 9px 13px !important;
+        margin-bottom: 7px !important;
         color: var(--text) !important;
+        transition: border-color 150ms ease, background 150ms ease;
+    }
+
+    div[role="radiogroup"] label:hover {
+        border-color: rgba(53, 102, 214, 0.4) !important;
+        background: #f6f9ff !important;
     }
 
     div[role="radiogroup"] label *,
@@ -255,14 +346,14 @@ st.markdown(
     div[data-testid="stVerticalBlockBorderWrapper"] > div {
         background: #ffffff !important;
         border: 1px solid var(--border) !important;
-        border-radius: 18px !important;
-        box-shadow: 0 4px 14px rgba(17, 24, 39, 0.04);
+        border-radius: 16px !important;
+        box-shadow: 0 5px 16px rgba(19, 41, 61, 0.045);
     }
 
     .code-box {
         background: #f8fafc;
-        border: 2px dashed var(--gold);
-        border-radius: 18px;
+        border: 1px dashed var(--gold);
+        border-radius: 16px;
         padding: 18px;
         text-align: center;
         font-size: 28px;
@@ -280,8 +371,8 @@ st.markdown(
 
     div[data-testid="stFileUploader"] {
         background: #ffffff !important;
-        border: 2px dashed #cbd5e1 !important;
-        border-radius: 16px !important;
+        border: 1px dashed #b8c7d7 !important;
+        border-radius: 14px !important;
     }
 
     .stMarkdown p {
@@ -293,6 +384,7 @@ st.markdown(
     .stMarkdown h2,
     .stMarkdown h3 {
         color: var(--text);
+        letter-spacing: -0.025em;
     }
 
     .stCaption {
@@ -309,7 +401,7 @@ st.markdown(
         direction: ltr;
         background: #ecfdf3;
         color: var(--green);
-        border: 2px solid #bbf7d0;
+        border: 1px solid #bbf7d0;
         border-radius: 999px;
         padding: 8px 22px;
         font-size: 22px;
@@ -330,10 +422,10 @@ st.markdown(
         margin-top: 40px;
         padding: 24px;
         background: #ffffff;
-        border-radius: 20px;
+        border-radius: 18px;
         border: 1px solid var(--border);
         line-height: 2;
-        box-shadow: 0 8px 22px var(--shadow);
+        box-shadow: 0 6px 20px var(--shadow);
     }
 
     .footer strong {
@@ -349,12 +441,23 @@ st.markdown(
 
     @media (max-width: 768px) {
         .block-container {
-            padding: 1rem;
+            padding: 1.25rem 1rem 2rem;
         }
 
         .hero {
-            padding: 1.8rem 1.2rem;
-            border-radius: 22px;
+            padding: 1.8rem 1.25rem;
+            border-radius: 20px;
+        }
+
+        .student-home-header {
+            gap: 0.75rem;
+            padding: 1rem;
+        }
+
+        .student-home-count {
+            flex-basis: 62px;
+            height: 62px;
+            border-radius: 16px;
         }
 
         .section-card,
@@ -1587,20 +1690,24 @@ def build_prompt(task, lang, school_cycle, school_level, subject, text):
 
     if task == "شرح درس":
         return f"""
-أنت مساعد تعليمي ذكي.
+أنت معلم صبور يشرح بوضوح، ويصمم الشرح ليتعلم منه الطالب لا ليحفظه فقط.
 
 {context}
 
-اشرح الدرس التالي باللغة {lang}.
-اجعل الشرح مناسبًا للمستوى والتخصص أو المادة.
-استعمل أسلوبًا بسيطًا، واضحًا، ومنظمًا.
+اشرح الدرس التالي باللغة {lang} وبما يناسب العمر والمستوى والمادة.
+ابدأ من الفكرة الأساسية، ثم انتقل خطوة بخطوة إلى التطبيق. عرّف المصطلحات
+الجديدة بلغة بسيطة، ولا تفترض أن المتعلم يعرف معلومات لم يذكرها.
+استخدم مثالًا محلولًا يوضح طريقة التفكير، لا النتيجة فقط. إذا كانت المعطيات
+ناقصة أو كان للموضوع أكثر من تفسير، صرّح بذلك ولا تخترع تفاصيل.
+اجعل الجواب موجزًا بما يكفي ليسهل مراجعته، لكن لا تحذف خطوة لازمة للفهم.
 
 نظم الجواب بهذا الشكل:
-1. شرح بسيط وواضح
-2. مثال تطبيقي مناسب
-3. أهم القواعد أو الأفكار التي يجب حفظها
-4. تمرين صغير في النهاية
-5. نصيحة للمراجعة
+1. هدف التعلم في جملة واحدة
+2. الفكرة الأساسية وشرحها تدريجيًا
+3. مثال محلول مع الخطوات
+4. خطأ شائع وكيفية تجنبه
+5. سؤال قصير للتدرب، ثم الجواب النموذجي في قسم منفصل
+6. خلاصة قصيرة للمراجعة
 
 الدرس أو السؤال:
 {text}
@@ -1612,14 +1719,15 @@ def build_prompt(task, lang, school_cycle, school_level, subject, text):
 
 {context}
 
-لخص النص التالي باللغة {lang}.
-اجعل الملخص مناسبًا للمستوى والتخصص أو المادة.
+لخص النص التالي باللغة {lang} وبمفردات تناسب المستوى.
+التزم بما ورد في النص: لا تضف معلومات خارجية، ولا تغيّر المعنى أو درجة اليقين.
+ميّز بين الفكرة الصريحة والاستنتاج إذا كان ذلك مهمًا.
 
 نظم الجواب بهذا الشكل:
 1. ملخص قصير
-2. أهم الأفكار
-3. كلمات مفتاحية
-4. أسئلة صغيرة للمراجعة
+2. من 3 إلى 5 أفكار أساسية
+3. كلمات أو مصطلحات مفتاحية مع تعريف مختصر
+4. سؤالان للمراجعة مع إجاباتهما
 
 النص:
 {text}
@@ -1631,15 +1739,15 @@ def build_prompt(task, lang, school_cycle, school_level, subject, text):
 
 {context}
 
-أنشئ أسئلة مراجعة باللغة {lang}.
-اجعل الأسئلة مناسبة للمستوى والتخصص أو المادة.
+أنشئ أسئلة مراجعة باللغة {lang}، مناسبة للمستوى والمادة، وتختبر الفهم لا حفظ
+صياغة النص فقط. تدرج من التذكر والفهم إلى التطبيق، واجعل كل سؤال واضحًا وله
+إجابة يمكن التحقق منها.
 
 نظم الجواب بهذا الشكل:
-1. أسئلة مباشرة
-2. أسئلة اختيار من متعدد مع الأجوبة
-3. أسئلة صح أو خطأ مع التصحيح
-4. سؤال تطبيقي
-5. الأجوبة النموذجية
+1. سؤالان مباشران
+2. سؤالان اختيار من متعدد، لكل منهما إجابة واحدة صحيحة
+3. سؤال تطبيقي واحد
+4. الإجابات النموذجية مع تفسير موجز في قسم منفصل
 
 الموضوع:
 {text}
@@ -1651,15 +1759,17 @@ def build_prompt(task, lang, school_cycle, school_level, subject, text):
 
 {context}
 
-بسط المفهوم التالي باللغة {lang}.
-اجعل الشرح مناسبًا للمستوى والتخصص أو المادة.
+بسط المفهوم التالي باللغة {lang} وبما يناسب المستوى والمادة.
+ابدأ بتعريف دقيق وبسيط، ثم وضح الفكرة تدريجيًا. يمكن استخدام تشبيه إذا كان
+يساعد على الفهم، لكن وضّح أين يتوقف التشبيه حتى لا يسبب فهمًا خاطئًا.
+لا تستخدم مصطلحًا جديدًا دون شرحه.
 
 نظم الجواب بهذا الشكل:
 1. تعريف بسيط
-2. شرح كأنني مبتدئ
-3. مثال من الحياة اليومية أو المجال المهني
-4. مثال دراسي أو تطبيقي
-5. خلاصة قصيرة
+2. شرح تدريجي بجمل قصيرة
+3. مثال واقعي مناسب للمستوى أو التخصص
+4. تطبيق صغير مع طريقة الحل
+5. خلاصة قصيرة وسؤال تحقق مع إجابته
 
 المفهوم:
 {text}
@@ -1671,22 +1781,24 @@ def build_prompt(task, lang, school_cycle, school_level, subject, text):
 
 {context}
 
-صحح جواب المتعلم التالي باللغة {lang}.
-اجعل التصحيح مناسبًا للمستوى والتخصص أو المادة.
+صحح جواب المتعلم التالي باللغة {lang} وبما يناسب المستوى والمادة.
+حافظ على ما هو صحيح في جواب المتعلم، ولا تصف الجواب بأنه خاطئ بالكامل إذا
+كانت فيه أجزاء صحيحة. إذا كان السؤال أو الجواب غير كافٍ للحكم، وضح ما ينقص.
 
 نظم الجواب بهذا الشكل:
-1. هل الجواب صحيح أم خطأ؟
-2. شرح الخطأ إن وجد
-3. الجواب الصحيح
-4. نصيحة لتحسين الإجابة
+1. التقييم العام وما الذي أصاب فيه المتعلم
+2. الخطأ المحدد وسبب الخطأ، إن وجد
+3. جواب محسّن أو صحيح
+4. نصيحة قصيرة لتجنب الخطأ في سؤال مشابه
 
 جواب المتعلم:
 {text}
 """
 
     return f"""
-أجب عن السؤال التالي باللغة {lang}
-وبطريقة مناسبة للسياق التالي:
+أجب عن السؤال التالي باللغة {lang} وبطريقة مناسبة للمستوى.
+أجب مباشرة، ثم اشرح الفكرة أو خطوات الحل التي تساعد المتعلم على الوصول إلى
+الإجابة. استخدم مثالًا عند الحاجة، واذكر بوضوح إذا كانت المعلومات غير كافية.
 
 {context}
 
@@ -1710,12 +1822,13 @@ def build_image_question_prompt(lang, school_cycle, school_level, subject, stude
 
 مطلوب منك:
 1. اقرأ محتوى الصورة بعناية.
-2. إذا كانت الصورة غير واضحة، أخبر المتعلم بذلك بلطف واطلب صورة أوضح.
+2. لا تخمّن نصًا أو رقمًا أو تفصيلًا غير واضح في الصورة؛ اذكر ما لم تستطع قراءته واطلب صورة أوضح عند الحاجة.
 3. أجب عن سؤال المتعلم باللغة {lang}.
 4. اجعل الشرح مناسبًا للمستوى والتخصص أو المادة.
-5. لا تعطِ الجواب فقط، بل اشرح الطريقة خطوة بخطوة.
-6. إذا كان تمرينًا أو تطبيقًا مهنيًا، اشرح الحل بطريقة تعليمية.
-7. إذا كان نصًا، ساعد في الفهم أو التلخيص أو استخراج الأفكار حسب السؤال.
+5. اشرح طريقة الحل خطوة بخطوة، وبيّن سبب كل خطوة بدل إعطاء النتيجة فقط.
+6. في المسائل، اعرض القانون أو الفكرة المستخدمة، والتعويض، والحساب، ثم تحقق من النتيجة.
+7. إذا كان تمرينًا أو تطبيقًا مهنيًا، اشرح الحل بطريقة تعليمية وآمنة.
+8. إذا كان نصًا، ساعد في الفهم أو التلخيص أو استخراج الأفكار حسب السؤال.
 
 سؤال المتعلم:
 {student_question}
@@ -1742,7 +1855,7 @@ def build_quiz_prompt(lang, school_cycle, school_level, subject, topic, count, p
     return f"""
 أنت مساعد تعليمي ذكي.
 
-أنشئ اختبار Quiz باللغة {lang}.
+أنشئ اختبارًا تعليميًا باللغة {lang}، مناسبًا للمستوى والمادة، ويقيس فهم الموضوع وتطبيقه.
 
 السياق التعليمي:
 - نوع التكوين أو السلك: {school_cycle}
@@ -1752,7 +1865,7 @@ def build_quiz_prompt(lang, school_cycle, school_level, subject, topic, count, p
 - الهدف: إنشاء اختبار مناسب للمستوى الدراسي أو التكوين المهني
 
 الموضوع: {topic}
-عدد الأسئلة: {count}
+أنشئ بالضبط {count} أسئلة، لا أكثر ولا أقل.
 
 يجب أن تكون الأسئلة اختيار من متعدد.
 كل سؤال يجب أن يحتوي على 4 اختيارات.
@@ -1761,10 +1874,12 @@ def build_quiz_prompt(lang, school_cycle, school_level, subject, topic, count, p
 مهم جدًا:
 - اجعل الأسئلة مناسبة للمستوى: {school_level}.
 - اجعل الأسئلة مرتبطة بالمادة أو التخصص: {subject}.
-- اجعل الأسئلة مختلفة ومتنوعة.
-- لا تكرر نفس السؤال.
-- لا تستعمل نفس الفكرة بنفس الطريقة.
-- اجعل الاختيارات واضحة وغير مربكة.
+- وازن بين التذكر والفهم والتطبيق بحسب عدد الأسئلة، من دون إدخال محتوى خارج الموضوع.
+- اختبر فكرة واحدة واضحة في كل سؤال، واجعل صياغة السؤال مكتملة وغير ملتبسة.
+- اجعل الاختيارات الأربعة من النوع نفسه ومعقولة، لكن لا تتداخل؛ يجب أن تكون إجابة واحدة فقط صحيحة.
+- تجنب الأسئلة الخادعة وخيارات «كل ما سبق» أو «لا شيء مما سبق».
+- اكتب تفسيرًا موجزًا يوضح سبب صحة الإجابة، لا أن يعيد صياغة الاختيار فقط.
+- لا تكرر الأسئلة أو الفكرة الأساسية للأسئلة السابقة.
 {avoid_text}
 
 أرجع النتيجة بصيغة JSON فقط بدون أي شرح خارج JSON.
@@ -1780,10 +1895,12 @@ def build_quiz_prompt(lang, school_cycle, school_level, subject, topic, count, p
       "question": "نص السؤال هنا",
       "choices": ["اختيار 1", "اختيار 2", "اختيار 3", "اختيار 4"],
       "answer_index": 0,
-      "explanation": "شرح مختصر للجواب الصحيح"
+      "explanation": "سبب صحة الجواب وخطوة الفهم الأساسية"
     }}
   ]
 }}
+
+تحقق قبل الإرسال من أن عدد العناصر يساوي {count}، وأن answer_index عدد صحيح من 0 إلى 3 في كل سؤال.
 """
 
 
@@ -1798,8 +1915,12 @@ def build_language_prompt(target_lang, explain_lang, cefr_level, activity, text)
 
 المطلوب: {LANG_ACTIVITIES[activity]}
 
-اجعل المحتوى مناسبًا للمستوى، وبسيطًا وواضحًا.
-اكتب الأمثلة بلغة {target_lang} ثم ترجمتها إلى {explain_lang}.
+اجعل المحتوى مناسبًا لمستوى CEFR، طبيعيًا ودقيقًا، ولا تخلط بين لغتي الشرح والتعلم.
+اكتب التعليمات والتفسيرات بلغة {explain_lang}. اكتب الأمثلة والحوار بلغة {target_lang}
+ثم قدم ترجمة طبيعية إلى {explain_lang}، لا ترجمة حرفية مضللة.
+في القواعد والتصحيح، اشرح سبب القاعدة أو التصحيح بمثال واضح. في التمارين،
+ضع الإجابات النموذجية في قسم منفصل بعد الأسئلة حتى يستطيع المتعلم المحاولة أولًا.
+لا تخترع قاعدة أو معنى عند غموض النص؛ وضح الغموض بإيجاز.
 اختم بنصيحة قصيرة للمراجعة.
 
 الموضوع أو النص:
@@ -1849,6 +1970,8 @@ def build_image_quiz_prompt(lang, school_cycle, school_level, subject, topic, st
 أمامك {count} صور مرقمة من 1 إلى {count}.
 اكتب سؤالًا واحدًا بالضبط عن كل صورة (حسب رقمها)، باللغة {lang}.
 اجعل السؤال مناسبًا للمستوى: {school_level}.
+اختبر ما يظهر بوضوح في الصورة فقط، واجعل لكل سؤال إجابة واحدة يمكن التحقق منها.
+لا تخمّن نصًا أو تفاصيل غير مقروءة، ولا تستخدم معلومات من الموضوع بدل ما توضحه الصورة.
 
 نوع الأسئلة:
 {style_rule}
@@ -1860,11 +1983,11 @@ def build_image_quiz_prompt(lang, school_cycle, school_level, subject, topic, st
 
 قواعد النوع mcq:
 - السؤال مثل: "اختر الاسم الصحيح لما في الصورة".
-- 4 اختيارات قصيرة ومعقولة من نفس المجال، واختيار واحد فقط صحيح.
+- 4 اختيارات قصيرة من الفئة نفسها، معقولة وغير متداخلة، واختيار واحد فقط صحيح.
 - answer_index رقم الاختيار الصحيح من 0 إلى 3.
 
-اكتب شرحًا قصيرًا (explanation) يعطي معلومة مفيدة عن الصورة.
-إذا كانت الصورة غير واضحة فاكتب أفضل سؤال ممكن ولا تخترع تفاصيل غير موجودة.
+اكتب شرحًا قصيرًا (explanation) يذكر الدليل المرئي أو المعلومة التي تبرر الإجابة.
+إذا لم تسمح الصورة بإعداد سؤال عادل، فاذكر ذلك بوضوح في الشرح ولا تخترع إجابة.
 
 أرجع النتيجة بصيغة JSON فقط بدون أي شرح خارجها، وبدون markdown، بهذا الشكل بالضبط:
 
@@ -1888,6 +2011,8 @@ def build_image_quiz_prompt(lang, school_cycle, school_level, subject, topic, st
     }}
   ]
 }}
+
+تحقق من وجود سؤال واحد لكل رقم صورة، ومن عدم تكرار أي image_index أو إسقاطه.
 """
 
 
@@ -3420,7 +3545,22 @@ if active_class:
 
 
 # ---------- الصفحة الرئيسية للتلميذ ----------
-st.markdown("## 🏫 أقسامي")
+st.markdown(
+    f"""
+    <div class="student-home-header">
+        <div>
+            <div class="student-home-eyebrow">مساحة التعلّم</div>
+            <h2>🏫 أقسامي</h2>
+            <p>تابع اختباراتك ودردشة القسم، أو انضم إلى قسم جديد باستخدام الكود.</p>
+        </div>
+        <div class="student-home-count">
+            <strong>{len(student_classes)}</strong>
+            <span>أقسام</span>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
 
 if not student_classes:
     st.info("لم تنضم إلى أي قسم بعد. اكتب كود القسم الذي أعطاه لك الأستاذ بالأسفل.")
