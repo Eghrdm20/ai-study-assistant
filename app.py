@@ -71,13 +71,40 @@ st.markdown(
     .hero {
         position: relative;
         overflow: hidden;
+        transform-style: preserve-3d;
         background: linear-gradient(125deg, #17344b 0%, #126d60 100%);
         border: 1px solid rgba(255, 255, 255, 0.16);
         border-top: 5px solid var(--gold);
+        border-bottom: 5px solid #0c584e;
         border-radius: 24px;
         padding: 2.4rem 2rem;
         margin-bottom: 1.5rem;
-        box-shadow: 0 16px 36px rgba(19, 41, 61, 0.16);
+        box-shadow:
+            0 2px 0 rgba(255, 255, 255, 0.18) inset,
+            0 7px 0 rgba(12, 88, 78, 0.16),
+            0 20px 38px rgba(19, 41, 61, 0.18);
+        transition: transform 220ms ease, box-shadow 220ms ease;
+    }
+
+    .hero::before {
+        position: absolute;
+        top: -150px;
+        right: -85px;
+        z-index: 0;
+        width: 390px;
+        height: 390px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(255, 255, 255, 0.16), transparent 68%);
+        content: "";
+        pointer-events: none;
+    }
+
+    .hero:hover {
+        transform: perspective(1100px) rotateX(0.7deg) translateY(-3px);
+        box-shadow:
+            0 2px 0 rgba(255, 255, 255, 0.2) inset,
+            0 9px 0 rgba(12, 88, 78, 0.14),
+            0 26px 44px rgba(19, 41, 61, 0.22);
     }
 
     .hero::after {
@@ -111,6 +138,7 @@ st.markdown(
         font-size: 13px;
         margin-bottom: 14px;
         border: 1px solid rgba(255, 255, 255, 0.2);
+        box-shadow: 0 2px 0 rgba(255, 255, 255, 0.08) inset, 0 5px 12px rgba(8, 35, 40, 0.14);
     }
 
     .hero h1 {
@@ -139,7 +167,23 @@ st.markdown(
         border-radius: 18px;
         padding: 22px;
         margin: 18px 0;
-        box-shadow: 0 6px 20px var(--shadow);
+        transform-style: preserve-3d;
+        box-shadow:
+            0 2px 0 #ffffff inset,
+            0 5px 0 rgba(19, 41, 61, 0.035),
+            0 14px 28px var(--shadow);
+        transition: transform 180ms ease, box-shadow 180ms ease;
+    }
+
+    .section-card:hover,
+    .teacher-card:hover,
+    .danger-card:hover,
+    .welcome-card:hover {
+        transform: perspective(900px) rotateX(0.6deg) translateY(-3px);
+        box-shadow:
+            0 2px 0 #ffffff inset,
+            0 7px 0 rgba(19, 41, 61, 0.025),
+            0 21px 34px rgba(19, 41, 61, 0.12);
     }
 
     .section-card {
@@ -170,7 +214,21 @@ st.markdown(
         border-right: 4px solid var(--blue);
         border-radius: 18px;
         background: linear-gradient(110deg, #ffffff 0%, #f4f8ff 100%);
-        box-shadow: 0 6px 20px var(--shadow);
+        transform: perspective(1000px) rotateX(0.8deg);
+        transform-origin: center bottom;
+        box-shadow:
+            0 2px 0 #ffffff inset,
+            0 6px 0 #e4eaf3,
+            0 18px 30px rgba(19, 41, 61, 0.09);
+        transition: transform 180ms ease, box-shadow 180ms ease;
+    }
+
+    .student-home-header:hover {
+        transform: perspective(1000px) rotateX(0deg) translateY(-3px);
+        box-shadow:
+            0 2px 0 #ffffff inset,
+            0 8px 0 #e4eaf3,
+            0 24px 36px rgba(19, 41, 61, 0.13);
     }
 
     .student-home-eyebrow {
@@ -204,6 +262,10 @@ st.markdown(
         border-radius: 20px;
         background: #eef8f4;
         color: var(--green);
+        box-shadow:
+            0 2px 0 #ffffff inset,
+            0 6px 0 #dcece5,
+            0 12px 18px rgba(18, 131, 107, 0.12);
     }
 
     .student-home-count strong {
@@ -275,6 +337,7 @@ st.markdown(
         border: 1px solid var(--border) !important;
         border-radius: 12px !important;
         color: var(--text) !important;
+        box-shadow: 0 2px 0 rgba(19, 41, 61, 0.035) inset, 0 2px 4px rgba(19, 41, 61, 0.025);
     }
 
     textarea:focus,
@@ -288,19 +351,40 @@ st.markdown(
         background: linear-gradient(135deg, #3566d6 0%, #2f59b6 100%) !important;
         color: white !important;
         border: none !important;
+        border-bottom: 3px solid #244a9f !important;
         border-radius: 13px !important;
         padding: 0.75rem 1.2rem !important;
         font-size: 16px !important;
         font-weight: 800 !important;
         width: 100% !important;
-        box-shadow: 0 6px 14px rgba(53, 102, 214, 0.2) !important;
-        transition: transform 160ms ease, box-shadow 160ms ease;
+        box-shadow:
+            0 2px 0 rgba(255, 255, 255, 0.2) inset,
+            0 6px 0 rgba(36, 74, 159, 0.14),
+            0 12px 20px rgba(53, 102, 214, 0.18) !important;
+        transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
     }
 
     .stButton > button:hover {
         transform: translateY(-2px);
         color: #fffbe8 !important;
-        box-shadow: 0 9px 18px rgba(53, 102, 214, 0.25) !important;
+        filter: brightness(1.04);
+        box-shadow:
+            0 2px 0 rgba(255, 255, 255, 0.24) inset,
+            0 8px 0 rgba(36, 74, 159, 0.12),
+            0 18px 26px rgba(53, 102, 214, 0.24) !important;
+    }
+
+    .stButton > button:active {
+        transform: translateY(3px);
+        box-shadow:
+            0 1px 0 rgba(255, 255, 255, 0.16) inset,
+            0 2px 0 rgba(36, 74, 159, 0.14),
+            0 5px 10px rgba(53, 102, 214, 0.16) !important;
+    }
+
+    .stButton > button:focus-visible {
+        outline: 3px solid rgba(53, 102, 214, 0.38);
+        outline-offset: 3px;
     }
 
     div[role="radiogroup"] label,
@@ -341,13 +425,27 @@ st.markdown(
         border-radius: 16px !important;
         overflow: hidden !important;
         margin: 12px 0 !important;
+        box-shadow: 0 2px 0 #ffffff inset, 0 5px 0 rgba(19, 41, 61, 0.025), 0 12px 22px var(--shadow);
+        transition: transform 180ms ease, box-shadow 180ms ease;
+    }
+
+    div[data-testid="stExpander"]:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 2px 0 #ffffff inset, 0 7px 0 rgba(19, 41, 61, 0.02), 0 18px 26px var(--shadow);
     }
 
     div[data-testid="stVerticalBlockBorderWrapper"] > div {
         background: #ffffff !important;
         border: 1px solid var(--border) !important;
         border-radius: 16px !important;
-        box-shadow: 0 5px 16px rgba(19, 41, 61, 0.045);
+        transform-style: preserve-3d;
+        box-shadow: 0 2px 0 #ffffff inset, 0 5px 0 #e8edf4, 0 14px 24px rgba(19, 41, 61, 0.07);
+        transition: transform 180ms ease, box-shadow 180ms ease;
+    }
+
+    div[data-testid="stVerticalBlockBorderWrapper"] > div:hover {
+        transform: perspective(900px) rotateX(0.5deg) translateY(-3px);
+        box-shadow: 0 2px 0 #ffffff inset, 0 8px 0 #e8edf4, 0 20px 30px rgba(19, 41, 61, 0.11);
     }
 
     .code-box {
@@ -425,7 +523,7 @@ st.markdown(
         border-radius: 18px;
         border: 1px solid var(--border);
         line-height: 2;
-        box-shadow: 0 6px 20px var(--shadow);
+        box-shadow: 0 2px 0 #ffffff inset, 0 5px 0 #e7edf3, 0 14px 26px var(--shadow);
     }
 
     .footer strong {
@@ -471,6 +569,40 @@ st.markdown(
         .code-box {
             font-size: 23px;
             letter-spacing: 4px;
+        }
+    }
+
+    @media (hover: none) {
+        .hero:hover,
+        .section-card:hover,
+        .teacher-card:hover,
+        .danger-card:hover,
+        .welcome-card:hover,
+        .student-home-header:hover,
+        div[data-testid="stExpander"]:hover,
+        div[data-testid="stVerticalBlockBorderWrapper"] > div:hover {
+            transform: none;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            scroll-behavior: auto !important;
+            transition-duration: 0.01ms !important;
+        }
+
+        .hero:hover,
+        .section-card:hover,
+        .teacher-card:hover,
+        .danger-card:hover,
+        .welcome-card:hover,
+        .student-home-header,
+        .student-home-header:hover,
+        div[data-testid="stExpander"]:hover,
+        div[data-testid="stVerticalBlockBorderWrapper"] > div:hover {
+            transform: none !important;
         }
     }
     </style>
