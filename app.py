@@ -11,6 +11,8 @@ import hashlib
 import random
 import string
 import uuid
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image, ImageOps
@@ -20,6 +22,15 @@ from supabase import create_client
 from speech_utils import MULTILINGUAL_VOICE_OPTIONS, SPEECH_LANGUAGE_TAGS, build_speech_player_html
 from study_plan import build_weekly_study_plan_prompt
 from quiz_notifications import pending_quiz_notifications
+from quiz_deadlines import is_deadline_zero_submission, quiz_deadline_passed
+from quiz_reports import (
+    build_quiz_report_xlsx,
+    is_class_quiz_complete,
+    is_valid_email_address,
+    send_gmail_quiz_report,
+)
+
+MOROCCO_TIME_ZONE = ZoneInfo("Africa/Casablanca")
 
 
 # =========================
@@ -1198,12 +1209,16 @@ def login_student(name, pin):
 # =========================
 # حسابات الأساتذة
 # =========================
-def create_teacher(name, pin):
+def create_teacher(name, pin, email):
     name = name.strip()
     name_key = normalize_name(name)
+    email = email.strip().lower()
 
     if not name or not pin:
         return False, "اكتب الاسم والرمز السري."
+
+    if not is_valid_email_address(email):
+        return False, "اكتب عنوان Gmail صحيحًا لاستلام تقارير الاختبارات."
 
     if len(pin) < 4:
         return False, "الرمز السري يجب أن يحتوي على 4 أحرف أو أرقام على الأقل."
@@ -1223,7 +1238,8 @@ def create_teacher(name, pin):
         .insert({
             "name": name,
             "name_key": name_key,
-            "pin_hash": hash_pin(pin)
+            "pin_hash": hash_pin(pin),
+            "email": email,
         })
         .execute()
     )
@@ -1253,6 +1269,27 @@ def login_teacher(name, pin):
         return False, "الرمز السري غير صحيح."
 
     return True, teacher
+
+
+def update_teacher_email(teacher_id, email):
+    normalized_email = email.strip().lower()
+    if not is_valid_email_address(normalized_email):
+        return False, "اكتب عنوان Gmail صحيحًا."
+
+    supabase.table("teachers").update(
+        {"email": normalized_email}
+    ).eq("id", teacher_id).execute()
+
+    result = (
+        supabase.table("teachers")
+        .select("email")
+        .eq("id", teacher_id)
+        .execute()
+    )
+    if not result.data or not result.data[0].get("email"):
+        return False, "تعذر حفظ عنوان Gmail لحساب الأستاذ."
+
+    return True, result.data[0]["email"]
 
 
 # =========================
@@ -1329,6 +1366,27 @@ def get_teacher_classes(teacher_id):
     )
 
     return result.data or []
+
+
+def get_class_students(class_id):
+    memberships = (
+        supabase.table("class_students")
+        .select("student_id")
+        .eq("class_id", class_id)
+        .execute()
+    )
+    student_ids = [item["student_id"] for item in memberships.data or []]
+    if not student_ids:
+        return []
+
+    students = (
+        supabase.table("students")
+        .select("id, name")
+        .in_("id", student_ids)
+        .order("name")
+        .execute()
+    )
+    return students.data or []
 
 
 def class_label(cls):
@@ -1535,7 +1593,7 @@ def render_class_chat(class_item, sender_type, account):
 # Quizzes
 # =========================
 # أعمدة خفيفة (بدون الأسئلة والصور) لتسريع التطبيق
-QUIZ_LIST_COLUMNS = "id, class_id, teacher_id, title, topic, school_cycle, school_level, subject, created_at"
+QUIZ_LIST_COLUMNS = "id, class_id, teacher_id, title, topic, school_cycle, school_level, subject, created_at, due_date"
 
 
 def get_previous_questions_for_class(class_id, topic=None, limit=8):
@@ -1584,6 +1642,7 @@ def create_teacher_quiz(
     school_cycle,
     school_level,
     subject,
+    due_date,
     count=None,
     manual_questions=None,
     avoid_repeat=True,
@@ -1647,7 +1706,8 @@ def create_teacher_quiz(
             "school_level": school_level,
             "subject": subject,
             "level": school_level,
-            "questions_json": quiz_data
+            "questions_json": quiz_data,
+            "due_date": due_date.isoformat() if isinstance(due_date, date) else due_date,
         })
         .execute()
     )
@@ -1730,7 +1790,7 @@ def get_student_submissions_map(student_id, quiz_ids):
 
     result = (
         supabase.table("quiz_submissions")
-        .select("quiz_id, score, total")
+        .select("quiz_id, score, total, answers_json")
         .eq("student_id", student_id)
         .in_("quiz_id", quiz_ids)
         .execute()
@@ -1790,6 +1850,56 @@ def save_submission(quiz_id, student_id, score, total, answers_json):
     )
 
 
+def expire_overdue_quiz(quiz_id, students=None):
+    result = (
+        supabase.table("teacher_quizzes")
+        .select("id, class_id, due_date, questions_json")
+        .eq("id", quiz_id)
+        .execute()
+    )
+    if not result.data:
+        raise RuntimeError("لم يتم العثور على الاختبار للتحقق من تاريخ انتهائه.")
+
+    quiz = result.data[0]
+    today = datetime.now(MOROCCO_TIME_ZONE).date()
+    if not quiz_deadline_passed(quiz.get("due_date"), today):
+        return False
+
+    if students is None:
+        students = get_class_students(quiz["class_id"])
+
+    submissions = (
+        supabase.table("quiz_submissions")
+        .select("student_id")
+        .eq("quiz_id", quiz_id)
+        .execute()
+    )
+    submitted_ids = {
+        item["student_id"]
+        for item in submissions.data or []
+    }
+
+    questions = quiz.get("questions_json") or {}
+    if isinstance(questions, str):
+        questions = json.loads(questions)
+    total = len(questions.get("questions", []))
+
+    created_submission = False
+    for student in students:
+        if student["id"] in submitted_ids:
+            continue
+        supabase.table("quiz_submissions").insert({
+            "quiz_id": quiz_id,
+            "student_id": student["id"],
+            "score": 0,
+            "total": total,
+            "answers_json": {"deadline_zero": True},
+        }).execute()
+        created_submission = True
+
+    return created_submission
+
+
 def get_quiz_submissions(quiz_id):
     result = (
         supabase.table("quiz_submissions")
@@ -1800,22 +1910,117 @@ def get_quiz_submissions(quiz_id):
     )
 
     submissions = result.data or []
+    student_ids = list(dict.fromkeys(item["student_id"] for item in submissions))
+    if not student_ids:
+        return []
+
+    student_result = (
+        supabase.table("students")
+        .select("id, name")
+        .in_("id", student_ids)
+        .execute()
+    )
+    student_names = {
+        item["id"]: item["name"]
+        for item in student_result.data or []
+    }
 
     for item in submissions:
-        student_result = (
-            supabase.table("students")
-            .select("name")
-            .eq("id", item["student_id"])
-            .execute()
-        )
-
-        item["student_name"] = (
-            student_result.data[0]["name"]
-            if student_result.data
-            else "تلميذ غير معروف"
+        item["student_name"] = student_names.get(
+            item["student_id"],
+            "تلميذ غير معروف",
         )
 
     return submissions
+
+
+def get_quiz_report_sent_at(quiz_id):
+    result = (
+        supabase.table("teacher_quizzes")
+        .select("report_sent_at")
+        .eq("id", quiz_id)
+        .execute()
+    )
+    if not result.data:
+        raise RuntimeError("لم يتم العثور على الاختبار.")
+    return result.data[0].get("report_sent_at")
+
+
+def send_quiz_report_when_complete(quiz_id, force=False):
+    quiz_result = (
+        supabase.table("teacher_quizzes")
+        .select("id, teacher_id, class_id, title, report_sent_at")
+        .eq("id", quiz_id)
+        .execute()
+    )
+    if not quiz_result.data:
+        raise RuntimeError("لم يتم العثور على الاختبار لإعداد التقرير.")
+
+    quiz = quiz_result.data[0]
+    if quiz.get("report_sent_at") and not force:
+        return False
+
+    students = get_class_students(quiz["class_id"])
+    if not students:
+        return False
+
+    submission_result = (
+        supabase.table("quiz_submissions")
+        .select("student_id, score, total, created_at")
+        .eq("quiz_id", quiz_id)
+        .execute()
+    )
+    submissions = submission_result.data or []
+    if not is_class_quiz_complete(students, submissions):
+        return False
+
+    teacher_result = (
+        supabase.table("teachers")
+        .select("email")
+        .eq("id", quiz["teacher_id"])
+        .execute()
+    )
+    if not teacher_result.data or not teacher_result.data[0].get("email"):
+        raise RuntimeError("احفظ Gmail ديالك من صفحة نتائج التلاميذ أولًا.")
+
+    try:
+        gmail_sender = st.secrets.get("GMAIL_SENDER", "")
+        gmail_app_password = st.secrets.get("GMAIL_APP_PASSWORD", "")
+    except Exception as e:
+        raise RuntimeError(
+            "خاص إعداد GMAIL_SENDER وGMAIL_APP_PASSWORD في Streamlit Secrets."
+        ) from e
+
+    class_result = (
+        supabase.table("classes")
+        .select("class_name")
+        .eq("id", quiz["class_id"])
+        .execute()
+    )
+    if not class_result.data:
+        raise RuntimeError("لم يتم العثور على القسم لإعداد التقرير.")
+
+    report_file = build_quiz_report_xlsx(
+        quiz["title"],
+        class_result.data[0]["class_name"],
+        students,
+        submissions,
+    )
+    send_gmail_quiz_report(
+        gmail_sender,
+        gmail_app_password,
+        teacher_result.data[0]["email"],
+        quiz["title"],
+        class_result.data[0]["class_name"],
+        report_file,
+    )
+    (
+        supabase.table("teacher_quizzes")
+        .update({"report_sent_at": datetime.now(timezone.utc).isoformat()})
+        .eq("id", quiz_id)
+        .execute()
+    )
+    return True
 
 
 # =========================
@@ -2600,6 +2805,10 @@ else:
 
 
 def show_quiz_result(result, success_message=None):
+    if result.get("deadline_missed"):
+        st.warning("انتهى أجل هذا الاختبار؛ تم تسجيل نقطة 0 بدل الإجابات المتأخرة.")
+        return
+
     if result.get("timed_out"):
         st.warning("⏰ انتهى الوقت! تم تسجيل إجاباتك تلقائيًا.")
 
@@ -2627,6 +2836,11 @@ def show_quiz_result(result, success_message=None):
     if result.get("save_error"):
         st.warning("تم التصحيح، لكن لم يتم حفظ النتيجة.")
         st.code(result["save_error"])
+    elif result.get("report_email_error"):
+        st.warning("تم حفظ نتيجتك، لكن تعذر إرسال تقرير النقاط للأستاذ.")
+        st.code(result["report_email_error"])
+    elif result.get("report_emailed"):
+        st.success("تم حفظ نتيجتك وإرسال ملف النقاط إلى Gmail الأستاذ.")
     elif success_message:
         st.success(success_message)
 
@@ -2835,6 +3049,9 @@ if st.session_state.account is None:
 
     user_name = st.text_input("الاسم:")
     user_pin = st.text_input("الرمز السري:", type="password")
+    teacher_email = ""
+    if account_type_choice == "أستاذ" and mode == "إنشاء حساب جديد":
+        teacher_email = st.text_input("Gmail لاستلام تقارير الـQuiz:")
 
     if account_type_choice == "تلميذ":
         if mode == "إنشاء حساب جديد":
@@ -2874,7 +3091,7 @@ if st.session_state.account is None:
         if mode == "إنشاء حساب جديد":
             if st.button("🚀 إنشاء حساب أستاذ"):
                 try:
-                    ok, result = create_teacher(user_name, user_pin)
+                    ok, result = create_teacher(user_name, user_pin, teacher_email)
 
                     if ok:
                         st.session_state.account = result
@@ -3027,6 +3244,21 @@ if account_type == "teacher":
                         unsafe_allow_html=True
                     )
 
+                    try:
+                        students = get_class_students(cls["id"])
+                    except Exception as e:
+                        st.error("تعذر جلب لائحة التلاميذ لهذا القسم.")
+                        st.code(str(e))
+                        students = None
+
+                    if students is not None:
+                        with st.expander(f"👥 التلاميذ والمتدربون ({len(students)})"):
+                            if students:
+                                for index, student in enumerate(students, start=1):
+                                    st.write(f"{index}. {student['name']}")
+                            else:
+                                st.info("لا يوجد تلاميذ منضمون إلى هذا القسم بعد.")
+
                     st.markdown("---")
                     st.markdown("### 🗑️ حذف القسم")
 
@@ -3083,6 +3315,14 @@ if account_type == "teacher":
             quiz_title = st.text_input(
                 "عنوان Quiz:",
                 placeholder="مثال: Quiz المعادلات / Quiz Réseaux informatiques"
+            )
+            morocco_today = datetime.now(MOROCCO_TIME_ZONE).date()
+            quiz_due_date = st.date_input(
+                "آخر أجل للإجابة:",
+                value=morocco_today + timedelta(days=7),
+                min_value=morocco_today,
+                key=f"quiz_due_date_{selected_class['id']}",
+                help="يمكن للتلميذ الإجابة إلى نهاية هذا التاريخ. بعده، تُسجّل نقطة 0 لمن لم يجب.",
             )
 
             quiz_topic = st.text_area(
@@ -3399,6 +3639,7 @@ if account_type == "teacher":
                                     school_cycle,
                                     school_level,
                                     subject,
+                                    quiz_due_date,
                                     count=quiz_count,
                                     manual_questions=final_manual,
                                     avoid_repeat=avoid_repeat,
@@ -3435,6 +3676,37 @@ if account_type == "teacher":
     elif teacher_page == "نتائج التلاميذ":
         st.markdown("## 📊 نتائج التلاميذ / المتدربين")
 
+        with st.expander(
+            "📧 إعداد Gmail لاستلام تقارير الـQuiz",
+            expanded=not account.get("email"),
+        ):
+            st.caption(
+                "أدخل Gmail الذي تريد استلام ملف Excel عليه. إعداد الإرسال الآمن يكون في Streamlit Secrets."
+            )
+            teacher_email_input = st.text_input(
+                "Gmail الأستاذ:",
+                value=account.get("email") or "",
+                key=f"teacher_email_{account['id']}",
+            )
+            if st.button("حفظ Gmail", key="save_teacher_email"):
+                if not is_valid_email_address(teacher_email_input):
+                    st.warning("اكتب عنوان Gmail صحيحًا.")
+                else:
+                    try:
+                        ok, result = update_teacher_email(
+                            account["id"],
+                            teacher_email_input,
+                        )
+                        if ok:
+                            account["email"] = result
+                            st.session_state.account = account
+                            st.success("تم حفظ Gmail ديالك.")
+                        else:
+                            st.error(result)
+                    except Exception as e:
+                        st.error("تعذر حفظ Gmail. تأكد من تشغيل تحديث قاعدة البيانات.")
+                        st.code(str(e))
+
         quizzes = get_teacher_quizzes(account["id"])
 
         if not quizzes:
@@ -3448,6 +3720,13 @@ if account_type == "teacher":
             selected_quiz_label = st.selectbox("اختر Quiz:", list(quiz_labels.keys()))
             selected_quiz = quiz_labels[selected_quiz_label]
 
+            students = get_class_students(selected_quiz["class_id"])
+            try:
+                expire_overdue_quiz(selected_quiz["id"], students)
+                send_quiz_report_when_complete(selected_quiz["id"])
+            except Exception as e:
+                st.warning("تعذر إكمال تصفير المتأخرين أو إرسال التقرير تلقائيًا.")
+                st.code(str(e))
             submissions = get_quiz_submissions(selected_quiz["id"])
 
             st.markdown(f"### {selected_quiz['title']}")
@@ -3457,6 +3736,58 @@ if account_type == "teacher":
                 f"{selected_quiz.get('subject', '')}"
             )
             st.caption(f"الموضوع: {selected_quiz['topic']}")
+            st.caption(
+                f"آخر أجل للإجابة: {selected_quiz.get('due_date') or 'غير محدد'}"
+            )
+
+            submitted_ids = {item["student_id"] for item in submissions}
+            submitted_count = sum(
+                student["id"] in submitted_ids
+                for student in students
+            )
+            if not students:
+                st.warning("لا يوجد تلاميذ في هذا القسم؛ لن يتم إرسال تقرير حتى ينضم أحدهم.")
+            elif is_class_quiz_complete(students, submissions):
+                try:
+                    report_sent_at = get_quiz_report_sent_at(selected_quiz["id"])
+                except Exception as e:
+                    st.error(
+                        "شغّل teacher_quiz_email_migration.sql في Supabase لتفعيل إرسال التقارير."
+                    )
+                    st.code(str(e))
+                else:
+                    if report_sent_at:
+                        st.success(
+                            f"تم إرسال ملف النقاط إلى {account.get('email') or 'Gmail الأستاذ'}."
+                        )
+                        send_label = "📧 إعادة إرسال ملف Excel"
+                        force_send = True
+                    else:
+                        st.info(
+                            "أكمل جميع التلاميذ الـQuiz. سيُرسل التقرير تلقائيًا عند اكتمال الإجابات."
+                        )
+                        send_label = "📧 إرسال / إعادة محاولة التقرير الآن"
+                        force_send = False
+
+                    if st.button(send_label, key=f"send_quiz_report_{selected_quiz['id']}"):
+                        try:
+                            sent = send_quiz_report_when_complete(
+                                selected_quiz["id"],
+                                force=force_send,
+                            )
+                            if sent:
+                                st.success("تم إرسال ملف Excel إلى Gmail الأستاذ.")
+                                st.rerun()
+                            else:
+                                st.info("سبق إرسال التقرير لهذا الـQuiz.")
+                        except Exception as e:
+                            st.error("تعذر إرسال التقرير. راجع إعداد Gmail وStreamlit Secrets.")
+                            st.code(str(e))
+            else:
+                st.info(
+                    f"جاوب {submitted_count} من أصل {len(students)} تلميذًا. "
+                    "سيُرسل ملف النقاط تلقائيًا عند اكتمال الجميع."
+                )
 
             if not submissions:
                 st.info("لا توجد أجوبة بعد.")
@@ -3541,6 +3872,12 @@ def render_saved_submission(submission, quiz_questions):
         except Exception:
             answers = []
 
+    if is_deadline_zero_submission(submission):
+        st.warning("انتهى أجل الإجابة قبل تسجيل محاولة؛ تم احتساب 0.")
+        if submission.get("total"):
+            render_score_card(0, submission["total"])
+        return
+
     st.success(
         f'✅ أجبت على هذا الاختبار. درجتك: {submission["score"]}/{submission["total"]}'
     )
@@ -3595,8 +3932,25 @@ def render_student_quizzes(cls, account):
 
         st.markdown(f"### 🧠 {row['title']}")
         st.caption(f"الموضوع: {row['topic']}")
+        if row.get("due_date"):
+            st.caption(f"آخر أجل للإجابة: {row['due_date']}")
+            if quiz_deadline_passed(
+                row["due_date"],
+                datetime.now(MOROCCO_TIME_ZONE).date(),
+            ):
+                try:
+                    expire_overdue_quiz(open_id)
+                    send_quiz_report_when_complete(open_id)
+                except Exception as e:
+                    st.warning("تعذر إكمال تصفير المتأخرين أو إرسال التقرير تلقائيًا.")
+                    st.code(str(e))
 
         existing = get_submission(open_id, account["id"])
+        if existing and is_deadline_zero_submission(existing):
+            st.session_state[f"{player_key}_start"] = None
+            st.session_state[f"{player_key}_result"] = None
+            in_progress = False
+            has_result = False
 
         # أجاب من قبل: عرض النتيجة فقط بدون إمكانية الإعادة
         if existing and not in_progress and not has_result:
@@ -3604,6 +3958,18 @@ def render_student_quizzes(cls, account):
             return
 
         def save_teacher_quiz_result(res):
+            if quiz_deadline_passed(
+                row.get("due_date"),
+                datetime.now(MOROCCO_TIME_ZONE).date(),
+            ):
+                expire_overdue_quiz(open_id)
+                try:
+                    send_quiz_report_when_complete(open_id)
+                except Exception as e:
+                    res["report_email_error"] = str(e)
+                res["deadline_missed"] = True
+                return
+
             if get_submission(open_id, account["id"]):
                 raise Exception("أجبت على هذا الاختبار من قبل، ولا يمكن تسجيل محاولة جديدة.")
 
@@ -3614,24 +3980,46 @@ def render_student_quizzes(cls, account):
                 res["total"],
                 result_to_answers_json(res)
             )
+            try:
+                res["report_emailed"] = send_quiz_report_when_complete(
+                    open_id,
+                )
+            except Exception as e:
+                res["report_email_error"] = str(e)
 
         run_quiz_player(
             player_key,
             full["quiz"],
             on_finish=save_teacher_quiz_result,
             start_note="⚠️ يمكنك الإجابة عن هذا الاختبار مرة واحدة فقط، ولا يمكن إعادته.",
-            success_message="تم إرسال نتيجتك للأستاذ بنجاح."
+            success_message="تم تسجيل نتيجتك؛ سيصل تقرير النقاط للأستاذ عند اكتمال القسم."
         )
         return
 
     # ---------- قائمة الاختبارات ----------
     try:
         quizzes = get_class_quizzes(cls["id"])
+        students = get_class_students(cls["id"])
+        deadline_errors = []
+        for quiz in quizzes:
+            if not quiz_deadline_passed(
+                quiz.get("due_date"),
+                datetime.now(MOROCCO_TIME_ZONE).date(),
+            ):
+                continue
+            try:
+                expire_overdue_quiz(quiz["id"], students)
+                send_quiz_report_when_complete(quiz["id"])
+            except Exception as e:
+                deadline_errors.append(f"{quiz['title']}: {e}")
         submissions = get_student_submissions_map(account["id"], [q["id"] for q in quizzes])
     except Exception as e:
         st.error("حدث خطأ أثناء جلب الاختبارات.")
         st.code(str(e))
         return
+
+    for error in deadline_errors:
+        st.warning(f"تعذر معالجة موعد أحد الاختبارات: {error}")
 
     if not quizzes:
         st.info("لا توجد اختبارات في هذا القسم بعد.")
@@ -3643,9 +4031,14 @@ def render_student_quizzes(cls, account):
         with st.container(border=True):
             st.markdown(f"### 🧠 {quiz['title']}")
             st.caption(f"الموضوع: {quiz['topic']} | {quiz['created_at'][:10]}")
+            if quiz.get("due_date"):
+                st.caption(f"آخر أجل للإجابة: {quiz['due_date']}")
 
             if sub:
-                st.success(f"✅ أنجزته: {sub['score']}/{sub['total']}")
+                if is_deadline_zero_submission(sub):
+                    st.warning(f"انتهى الأجل؛ تم احتساب 0/{sub['total']}.")
+                else:
+                    st.success(f"✅ أنجزته: {sub['score']}/{sub['total']}")
             else:
                 st.info("🆕 لم تنجزه بعد")
 

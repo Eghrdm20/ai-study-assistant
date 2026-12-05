@@ -43,3 +43,18 @@ GEMINI_API_KEY=your-gemini-key
 
 - Use the Supabase **anon** key in the browser-facing app, never the service-role key.
 - Replace the demo RLS policy with authenticated Supabase user policies before deploying with real accounts.
+
+## Teacher quiz score emails
+
+Run `teacher_quiz_email_migration.sql` in the Supabase SQL editor before deploying. Teachers can save their recipient Gmail in the app; an XLSX report is sent once all students in the class have submitted or received a deadline score of zero.
+
+Teachers set a required final-answer date when creating each Quiz. The deadline is valid through that date in Morocco time. When a student opens that class's Quiz list or a teacher opens the Quiz results after the deadline, students without a submission are recorded with zero and cannot submit late. There is no background scheduler, so one of those pages must be opened after the deadline to process missing submissions and send the completed report.
+
+Configure these values in Streamlit Community Cloud **App settings → Secrets**:
+
+```toml
+GMAIL_SENDER = "your-sending-account@gmail.com"
+GMAIL_APP_PASSWORD = "your-16-character-app-password"
+```
+
+Use a Gmail App Password with 2-Step Verification enabled. Do not commit the password or share it in chat.
