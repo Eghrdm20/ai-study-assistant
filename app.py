@@ -10,6 +10,7 @@ import base64
 import hashlib
 import random
 import string
+import uuid
 import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image, ImageOps
@@ -17,6 +18,7 @@ from google import genai
 from google.genai import types
 from supabase import create_client
 from speech_utils import MULTILINGUAL_VOICE_OPTIONS, SPEECH_LANGUAGE_TAGS, build_speech_player_html
+from study_plan import build_weekly_study_plan_prompt
 
 
 # =========================
@@ -623,7 +625,7 @@ st.markdown(
         <h1>📚 منصة الدعم الذكي</h1>
         <p>
             منصة دعم تعليمية بسيطة وواضحة للتلاميذ، الأساتذة، ومتدربي التكوين المهني:
-            شرح الدروس، حل التمارين بالصور، تعلّم اللغات، Quiz، دردشة القسم، وتتبع النتائج.
+            شرح الدروس، خطط مراجعة أسبوعية، حل التمارين بالصور، تعلّم اللغات، Quiz، دردشة القسم، وتتبع النتائج.
         </p>
     </div>
     """,
@@ -2368,7 +2370,7 @@ FOOTER_HTML = """
     <div class="footer">
         <div class="footer-icons">🇲🇦 📚 🤖 ✨</div>
         <strong>منصة الدعم الذكي</strong><br>
-        دعم تعليمي للابتدائي، الإعدادي، والتكوين المهني: أقسام، Quizzes بالصور والتوقيت، سؤال بصورة، تعلّم اللغات، ومساعد تعليمي ذكي<br>
+        دعم تعليمي للابتدائي، الإعدادي، والتكوين المهني: خطط مراجعة أسبوعية، أقسام، Quizzes بالصور والتوقيت، سؤال بصورة، تعلّم اللغات، ومساعد تعليمي ذكي<br>
         تم إنشاؤه باستعمال Streamlit و Google Gemini API و Supabase<br>
         <small style="opacity: 0.7;">© 2026 - جميع الحقوق محفوظة</small>
     </div>
@@ -3765,6 +3767,7 @@ student_page = st.selectbox(
     "اختر الخدمة:",
     [
         "المساعد الدراسي",
+        "خطة الاستعداد للامتحان",
         "تعلّم اللغات",
         "سؤال بصورة",
         "Quiz Mode",
@@ -3870,6 +3873,103 @@ if student_page == "سجل أسئلتي":
     except Exception as e:
         st.error("حدث خطأ أثناء جلب السجل.")
         st.code(str(e))
+
+
+# =========================
+# خطة الاستعداد للامتحان
+# =========================
+elif student_page == "خطة الاستعداد للامتحان":
+    st.markdown(
+        """
+        <div class="section-card">
+            <div class="section-title">🗓️ خطة الاستعداد للامتحان</div>
+            <div class="small-note">
+                اكتب الدروس التي تريد مراجعتها، وسنجهز لك اختبارًا تشخيصيًا وخطة عملية لسبعة أيام.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    exam_topics = st.text_area(
+        "شنو الدروس أو الوحدات اللي بغيتي تراجع؟",
+        height=120,
+        max_chars=2000,
+        placeholder="مثال: المعادلات من الدرجة الأولى، المتطابقات الهامة، حل المسائل",
+        key="exam_plan_topics",
+    )
+    minutes_per_day = st.slider(
+        "شحال من دقيقة تقدر تراجع كل نهار؟",
+        min_value=15,
+        max_value=120,
+        value=45,
+        step=15,
+        key="exam_plan_minutes",
+    )
+
+    if st.button("🗓️ حضّر خطتي الأسبوعية", key="generate_exam_plan"):
+        if not exam_topics.strip():
+            st.warning("كتب الدروس أو الوحدات اللي بغيتي تراجع أولًا.")
+        else:
+            with st.spinner("جاري إعداد الاختبار والخطة الأسبوعية..."):
+                try:
+                    prompt = build_weekly_study_plan_prompt(
+                        language,
+                        school_cycle,
+                        school_level,
+                        subject,
+                        exam_topics.strip(),
+                        minutes_per_day,
+                    )
+                    plan_text = generate_with_retry(prompt)
+                except Exception as e:
+                    st.error("ما قدرناش نوجد الخطة دابا. عاود المحاولة من بعد.")
+                    st.code(str(e))
+                else:
+                    plan_id = uuid.uuid4().hex
+                    st.session_state.exam_plan_current = {
+                        "id": plan_id,
+                        "student_id": str(account["id"]),
+                        "language": language,
+                        "topics": exam_topics.strip(),
+                        "plan": plan_text,
+                    }
+                    try:
+                        save_interaction(
+                            account["id"],
+                            "خطة الاستعداد للامتحان",
+                            language,
+                            school_cycle,
+                            school_level,
+                            subject,
+                            f"{exam_topics.strip()} — {minutes_per_day} دقيقة يوميًا",
+                            plan_text,
+                        )
+                    except Exception as e:
+                        st.error("توجد الخطة، ولكن ما قدرناش نحفظوها في السجل.")
+                        st.code(str(e))
+                    else:
+                        st.success("تحضرات الخطة وتحفظات في سجل أسئلتي.")
+
+    current_plan = st.session_state.get("exam_plan_current")
+    if current_plan and current_plan["student_id"] == str(account["id"]):
+        render_answer_card(
+            "📚 خطة المراجعة ديالك",
+            current_plan["plan"],
+            current_plan["language"],
+        )
+
+        st.markdown("### ✅ تتبع التقدم")
+        st.caption("علّم على كل نهار كملتيه؛ التقدم كيبقى محفوظ فهاد الجلسة.")
+        completed_days = 0
+        for day in range(1, 8):
+            if st.checkbox(
+                f"كملت مراجعة اليوم {day}",
+                key=f"exam_plan_{current_plan['id']}_day_{day}",
+            ):
+                completed_days += 1
+        st.progress(completed_days / 7)
+        st.caption(f"كملتي {completed_days} من 7 أيام.")
 
 
 # =========================
