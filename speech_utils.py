@@ -67,6 +67,8 @@ PLAYER_LABELS = {
     },
 }
 
+MAX_SPEECH_CHUNK_LENGTH = 220
+
 
 def prepare_speech_text(markdown: str) -> str:
     text = html.unescape(markdown)
@@ -75,8 +77,8 @@ def prepare_speech_text(markdown: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"</?[a-zA-Z][^>]*>", " ", text)
     text = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", text)
-    text = re.sub(r"(?m)^\s*[-*+]\s+", "", text)
-    text = re.sub(r"(?m)^\s*\d+[.)]\s*", "", text)
+    text = re.sub(r"(?m)^[ \t]*[-*+]\s+", "", text)
+    text = re.sub(r"(?m)^[ \t]*(\d+)[.)]\s*", r"\1) ", text)
     text = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.DOTALL)
     text = re.sub(r"__(.+?)__", r"\1", text, flags=re.DOTALL)
     text = re.sub(r"~~(.+?)~~", r"\1", text, flags=re.DOTALL)
@@ -89,11 +91,56 @@ def prepare_speech_text(markdown: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def split_speech_text(text, max_length=MAX_SPEECH_CHUNK_LENGTH):
+    if max_length < 1:
+        raise ValueError("Speech chunk length must be positive")
+
+    chunks = []
+    current = ""
+    current_is_arabic = None
+
+    def add_piece(piece, is_arabic):
+        nonlocal current, current_is_arabic
+        if not piece:
+            return
+        candidate = f"{current} {piece}".strip()
+        if current and current_is_arabic != is_arabic:
+            chunks.append(current)
+            current = ""
+            candidate = piece
+        if len(candidate) <= max_length:
+            current = candidate
+            current_is_arabic = is_arabic
+            return
+        if current:
+            chunks.append(current)
+            current = ""
+        current_is_arabic = is_arabic
+        if len(piece) <= max_length:
+            current = piece
+            return
+        for start in range(0, len(piece), max_length):
+            part = piece[start : start + max_length]
+            if len(part) == max_length:
+                chunks.append(part)
+            else:
+                current = part
+
+    arabic_script = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
+    for word in re.findall(r"\S+", text.strip()):
+        add_piece(word, bool(arabic_script.search(word)))
+
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 def build_speech_player_html(
     markdown: str,
     default_voice: str = "en-US",
     voice_options: tuple[tuple[str, str], ...] = ENGLISH_VOICE_OPTIONS,
     ui_language: str = "en",
+    secondary_voice=None,
 ) -> str:
     if ui_language not in PLAYER_LABELS:
         raise ValueError(f"Unsupported speech player language: {ui_language}")
@@ -101,6 +148,8 @@ def build_speech_player_html(
     voices = dict(voice_options)
     if default_voice not in voices.values():
         raise ValueError(f"Unsupported default speech voice: {default_voice}")
+    if secondary_voice is not None and secondary_voice not in voices.values():
+        raise ValueError(f"Unsupported secondary speech voice: {secondary_voice}")
 
     labels = PLAYER_LABELS[ui_language]
     direction = "rtl" if ui_language == "ar" else "ltr"
@@ -113,13 +162,14 @@ def build_speech_player_html(
             f"{html.escape(labels['empty'])}</div>"
         )
 
+    speech_chunks = split_speech_text(speech_text)
     options_html = "".join(
         f'<option value="{html.escape(locale, quote=True)}"'
         f'{" selected" if locale == default_voice else ""}>'
         f"{html.escape(label)}</option>"
         for label, locale in voice_options
     )
-    encoded_text = json.dumps(speech_text).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    encoded_chunks = json.dumps(speech_chunks).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     encoded_labels = json.dumps(labels).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     template = r"""
     <!doctype html>
@@ -153,8 +203,9 @@ def build_speech_player_html(
         </div>
         <script>
           (() => {
-            const text = __SPEECH_TEXT__;
+            const chunks = __SPEECH_CHUNKS__;
             const messages = __MESSAGES__;
+            const secondaryVoice = "__SECONDARY_VOICE__";
             const playButton = document.getElementById("play");
             const stopButton = document.getElementById("stop");
             const voiceSelect = document.getElementById("voice");
@@ -169,54 +220,80 @@ def build_speech_player_html(
             }
 
             let activeUtterance = null;
+            let playbackId = 0;
+            let chunkIndex = 0;
 
-            function finish(utterance, message) {
-              if (activeUtterance !== utterance) return;
+            function finish(id, message) {
+              if (playbackId !== id) return;
               activeUtterance = null;
               playButton.disabled = false;
               stopButton.disabled = true;
               status.textContent = message;
             }
 
-            playButton.addEventListener("click", () => {
-              synthesis.cancel();
-              const utterance = new SpeechSynthesisUtterance(text);
-              const locale = voiceSelect.value.toLowerCase();
-              const language = locale.split("-")[0];
-              const voices = synthesis.getVoices();
-              const voice = voices.find(item => item.lang.toLowerCase() === locale)
-                || voices.find(item => item.lang.toLowerCase().startsWith(language + "-"));
+            function findVoice(locale) {
+              const normalizedLocale = locale.toLowerCase();
+              const language = normalizedLocale.split("-")[0];
+              const availableVoices = synthesis.getVoices();
+              return availableVoices.find(item => item.lang.toLowerCase() === normalizedLocale)
+                || availableVoices.find(item => item.lang.toLowerCase().startsWith(language + "-"));
+            }
 
-              utterance.lang = voiceSelect.value;
+            function speakNext(id) {
+              if (playbackId !== id) return;
+              if (chunkIndex >= chunks.length) {
+                finish(id, messages.finished);
+                return;
+              }
+
+              const text = chunks[chunkIndex++];
+              const containsArabic = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text);
+              const locale = containsArabic && secondaryVoice ? secondaryVoice : voiceSelect.value;
+              const utterance = new SpeechSynthesisUtterance(text);
+              const voice = findVoice(locale);
+
+              utterance.lang = locale;
               if (voice) utterance.voice = voice;
               activeUtterance = utterance;
-              playButton.disabled = true;
-              stopButton.disabled = false;
-              status.textContent = messages.starting;
+              status.textContent = messages.reading;
 
-              utterance.onstart = () => {
-                if (activeUtterance === utterance) status.textContent = messages.reading;
+              utterance.onend = () => {
+                if (playbackId !== id) return;
+                activeUtterance = null;
+                speakNext(id);
               };
-              utterance.onend = () => finish(utterance, messages.finished);
               utterance.onerror = event => {
+                if (playbackId !== id) return;
                 const message = ["canceled", "interrupted"].includes(event.error)
-                  ? ""
+                  ? messages.stopped
                   : messages.error;
-                finish(utterance, message);
+                finish(id, message);
               };
 
               if (!voice) status.textContent = messages.default_voice;
               synthesis.speak(utterance);
+            }
+
+            playButton.addEventListener("click", () => {
+              const id = ++playbackId;
+              synthesis.cancel();
+              chunkIndex = 0;
+              playButton.disabled = true;
+              stopButton.disabled = false;
+              status.textContent = messages.starting;
+              speakNext(id);
             });
 
             stopButton.addEventListener("click", () => {
               if (!activeUtterance) return;
+              playbackId++;
               activeUtterance = null;
               synthesis.cancel();
               playButton.disabled = false;
               stopButton.disabled = true;
               status.textContent = messages.stopped;
             });
+
           })();
         </script>
       </body>
@@ -231,7 +308,8 @@ def build_speech_player_html(
         "__VOICE_ARIA__": html.escape(labels["voice_aria"], quote=True),
         "__READY__": html.escape(labels["ready"]),
         "__VOICE_OPTIONS__": options_html,
-        "__SPEECH_TEXT__": encoded_text,
+        "__SPEECH_CHUNKS__": encoded_chunks,
+        "__SECONDARY_VOICE__": secondary_voice or "",
         "__MESSAGES__": encoded_labels,
     }
     for placeholder, value in replacements.items():

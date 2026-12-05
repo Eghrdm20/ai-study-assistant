@@ -2278,24 +2278,29 @@ def image_quiz_inputs(prefix):
 # =========================
 # دوال عرض
 # =========================
-def render_speech_player(content, speech_language):
+def render_speech_player(content, speech_language, alternate_speech_language=None):
     components.html(
         build_speech_player_html(
             content,
             default_voice=SPEECH_LANGUAGE_TAGS[speech_language],
             voice_options=MULTILINGUAL_VOICE_OPTIONS,
             ui_language="ar",
+            secondary_voice=(
+                SPEECH_LANGUAGE_TAGS[alternate_speech_language]
+                if alternate_speech_language in SPEECH_LANGUAGE_TAGS
+                else None
+            ),
         ),
         height=100,
         scrolling=False,
     )
 
 
-def render_answer_card(title, content, speech_language):
+def render_answer_card(title, content, speech_language, alternate_speech_language=None):
     with st.container(border=True):
         st.markdown(f"## {title}")
         st.markdown(content)
-        render_speech_player(content, speech_language)
+        render_speech_player(content, speech_language, alternate_speech_language)
 
 
 def render_quiz_question_card(number, question, image_b64=None):
@@ -3839,7 +3844,19 @@ if student_page == "سجل أسئلتي":
                     st.write(item["answer"])
                     speech_language = item.get("language")
                     if speech_language in SPEECH_LANGUAGE_TAGS:
-                        render_speech_player(item["answer"], speech_language)
+                        alternate_speech_language = None
+                        target_language = item.get("subject")
+                        if (
+                            (item.get("task_type") or "").startswith("تعلّم اللغات")
+                            and target_language in SPEECH_LANGUAGE_TAGS
+                        ):
+                            alternate_speech_language = speech_language
+                            speech_language = target_language
+                        render_speech_player(
+                            item["answer"],
+                            speech_language,
+                            alternate_speech_language,
+                        )
                     else:
                         st.info("لا يتوفر صوت قراءة لهذه اللغة.")
 
@@ -3915,7 +3932,8 @@ elif student_page == "تعلّم اللغات":
                     render_answer_card(
                         f"🌍 {target_lang} — {activity}",
                         answer_text,
-                        speech_language=language,
+                        speech_language=target_lang,
+                        alternate_speech_language=language,
                     )
 
                     save_interaction(
