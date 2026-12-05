@@ -19,6 +19,7 @@ from google.genai import types
 from supabase import create_client
 from speech_utils import MULTILINGUAL_VOICE_OPTIONS, SPEECH_LANGUAGE_TAGS, build_speech_player_html
 from study_plan import build_weekly_study_plan_prompt
+from quiz_notifications import pending_quiz_notifications
 
 
 # =========================
@@ -1736,6 +1737,31 @@ def get_student_submissions_map(student_id, quiz_ids):
     )
 
     return {item["quiz_id"]: item for item in result.data or []}
+
+
+def get_student_pending_quiz_notifications(student_id, classes):
+    class_ids = [class_item["id"] for class_item in classes]
+    if not class_ids:
+        return []
+
+    quiz_result = (
+        supabase.table("teacher_quizzes")
+        .select(QUIZ_LIST_COLUMNS)
+        .in_("class_id", class_ids)
+        .order("created_at", desc=True)
+        .execute()
+    )
+    quizzes = quiz_result.data or []
+    submissions = get_student_submissions_map(
+        student_id,
+        [quiz["id"] for quiz in quizzes],
+    )
+
+    return pending_quiz_notifications(
+        quizzes,
+        submissions,
+        {class_item["id"]: class_item for class_item in classes},
+    )
 
 
 def save_submission(quiz_id, student_id, score, total, answers_json):
@@ -3680,6 +3706,37 @@ def render_student_class_view(cls, account):
                     st.error(msg)
 
 
+@st.fragment(run_every="60s")
+def render_student_quiz_notifications(student_id, classes):
+    try:
+        notifications = get_student_pending_quiz_notifications(student_id, classes)
+    except Exception as e:
+        st.error("ما قدرناش نحدّث إشعارات الاختبارات.")
+        st.code(str(e))
+        return
+
+    if not notifications:
+        return
+
+    with st.container(border=True):
+        st.warning(
+            f"🔔 عندك {len(notifications)} اختبار من الأستاذ مازال ما جاوبتيش عليه."
+        )
+        for item in notifications:
+            quiz = item["quiz"]
+            class_item = item["class"]
+            st.markdown(f"**{quiz['title']}** — {class_item['class_name']}")
+            st.caption(quiz.get("topic") or "اختبار جديد")
+
+            if st.button(
+                "📝 فتح الاختبار",
+                key=f"student_quiz_notification_{quiz['id']}",
+            ):
+                st.session_state.active_class_id = class_item["id"]
+                st.session_state[f"open_quiz_{class_item['id']}"] = quiz["id"]
+                st.rerun()
+
+
 try:
     student_classes = get_student_classes(account["id"])
 except Exception as e:
@@ -3691,6 +3748,9 @@ active_class = next(
     (c for c in student_classes if c["id"] == st.session_state.active_class_id),
     None
 )
+
+if student_classes:
+    render_student_quiz_notifications(account["id"], student_classes)
 
 # ---------- صفحة القسم المفتوح ----------
 if active_class:
