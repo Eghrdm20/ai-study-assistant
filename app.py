@@ -7,6 +7,7 @@ import unicodedata
 import time
 import html
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import random
 import string
@@ -36,7 +37,10 @@ from exam_grading import (
     validate_exam_grade,
 )
 from image_quiz_questions import normalize_image_quiz_question
-from quiz_image_generation import generate_quiz_images
+from quiz_image_generation import (
+    MAX_CONCURRENT_IMAGE_REQUESTS,
+    generate_quiz_images,
+)
 
 MOROCCO_TIME_ZONE = ZoneInfo("Africa/Casablanca")
 
@@ -2524,9 +2528,11 @@ def build_image_quiz_prompt(lang, school_cycle, school_level, subject, topic, st
 
 
 def generate_image_quiz(images_b64, style, lang, school_cycle, school_level, subject, topic):
-    questions = []
+    if not images_b64:
+        raise ValueError("لم يتم إدخال أي صور لإنشاء أسئلة.")
 
-    for index, image_b64 in enumerate(images_b64):
+    def generate_question(image_entry):
+        index, image_b64 = image_entry
         image_style = style
         if style == "mix":
             image_style = "written" if index % 2 == 0 else "mcq"
@@ -2557,10 +2563,12 @@ def generate_image_quiz(images_b64, style, lang, school_cycle, school_level, sub
             )
         except Exception as error:
             raise RuntimeError(f"تعذر إنشاء سؤال من الصورة رقم {index + 1}: {error}") from error
-        questions.append(question)
+        return question
 
-    if not questions:
-        raise ValueError("لم يتم إدخال أي صور لإنشاء أسئلة.")
+    with ThreadPoolExecutor(
+        max_workers=min(MAX_CONCURRENT_IMAGE_REQUESTS, len(images_b64)),
+    ) as executor:
+        questions = list(executor.map(generate_question, enumerate(images_b64)))
 
     return {"questions": questions}
 

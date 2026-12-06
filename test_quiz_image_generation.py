@@ -1,5 +1,8 @@
 import base64
 import io
+import re
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -8,29 +11,38 @@ from PIL import Image
 from image_quiz_questions import normalize_image_quiz_question
 from quiz_image_generation import (
     IMAGE_GENERATION_MODEL,
+    MAX_CONCURRENT_IMAGE_REQUESTS,
     build_generated_quiz_image_prompt,
     generate_quiz_images,
 )
 
 
-def _png_data():
-    image = Image.new("RGB", (20, 20), color="blue")
+def _png_data(size):
+    image = Image.new("RGB", (size, size), color="blue")
     output = io.BytesIO()
     image.save(output, format="PNG")
     return base64.b64encode(output.getvalue()).decode("ascii")
 
 
 def test_generated_quiz_images_uses_image_model_and_returns_valid_images():
-    image_data = _png_data()
-
     class FakeInteractions:
         def __init__(self):
             self.calls = []
+            self.active = 0
+            self.max_active = 0
+            self.lock = threading.Lock()
 
         def create(self, model, input):
-            self.calls.append((model, input))
+            with self.lock:
+                self.calls.append((model, input))
+                self.active += 1
+                self.max_active = max(self.max_active, self.active)
+            image_index = int(re.search(r"illustration (\d+) of", input).group(1))
+            time.sleep(0.02)
+            with self.lock:
+                self.active -= 1
             return SimpleNamespace(
-                output_image=SimpleNamespace(data=image_data),
+                output_image=SimpleNamespace(data=_png_data(image_index * 10)),
             )
 
     interactions = FakeInteractions()
@@ -39,9 +51,14 @@ def test_generated_quiz_images_uses_image_model_and_returns_valid_images():
     images = generate_quiz_images(client, "الحيوانات", "الأولى إعدادي", "علوم", 2)
 
     assert len(images) == 2
-    assert all(Image.open(io.BytesIO(base64.b64decode(image))) for image in images)
+    sizes = [
+        Image.open(io.BytesIO(base64.b64decode(image))).size
+        for image in images
+    ]
+    assert sizes == [(10, 10), (20, 20)]
     assert all(call[0] == IMAGE_GENERATION_MODEL for call in interactions.calls)
     assert "الحيوانات" in interactions.calls[0][1]
+    assert 1 < interactions.max_active <= MAX_CONCURRENT_IMAGE_REQUESTS
 
 
 def test_generated_quiz_images_rejects_counts_over_limit():

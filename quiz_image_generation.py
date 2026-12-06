@@ -1,11 +1,13 @@
 import base64
 import io
+from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageOps
 
 
 IMAGE_GENERATION_MODEL = "gemini-nano-banana-2.1"
 MAX_GENERATED_QUIZ_IMAGES = 10
+MAX_CONCURRENT_IMAGE_REQUESTS = 3
 
 
 def build_generated_quiz_image_prompt(topic, school_level, subject, index, count):
@@ -38,8 +40,7 @@ def generate_quiz_images(client, topic, school_level, subject, count):
     if not isinstance(count, int) or not 1 <= count <= MAX_GENERATED_QUIZ_IMAGES:
         raise ValueError(f"Choose between 1 and {MAX_GENERATED_QUIZ_IMAGES} generated images.")
 
-    images = []
-    for index in range(1, count + 1):
+    def generate_one(index):
         interaction = client.interactions.create(
             model=IMAGE_GENERATION_MODEL,
             input=build_generated_quiz_image_prompt(
@@ -62,6 +63,9 @@ def generate_quiz_images(client, topic, school_level, subject, count):
             raise RuntimeError(
                 f"The image-generation service returned invalid data for image {index}."
             ) from error
-        images.append(_encode_generated_image(image_data))
+        return _encode_generated_image(image_data)
 
-    return images
+    with ThreadPoolExecutor(
+        max_workers=min(MAX_CONCURRENT_IMAGE_REQUESTS, count),
+    ) as executor:
+        return list(executor.map(generate_one, range(1, count + 1)))
