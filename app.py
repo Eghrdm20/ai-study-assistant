@@ -3488,7 +3488,13 @@ if account_type == "teacher":
                 )
 
                 if ai_kind.startswith("نصية"):
-                    quiz_count = st.selectbox("عدد الأسئلة:", [3, 5, 10])
+                    quiz_count = st.number_input(
+                        "عدد الأسئلة:",
+                        min_value=1,
+                        max_value=100,
+                        value=5,
+                        step=1,
+                    )
                     question_total = quiz_count
                     timer_types = ["mcq"] * question_total
 
@@ -3514,10 +3520,12 @@ if account_type == "teacher":
                     timer_types = image_style_question_types(image_quiz_style, question_total)
 
             else:
-                question_total = st.selectbox(
+                question_total = st.number_input(
                     "عدد الأسئلة التي تريد كتابتها:",
-                    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-                    index=4
+                    min_value=1,
+                    max_value=100,
+                    value=5,
+                    step=1,
                 )
 
                 st.markdown("## ✍️ كتابة الأسئلة يدويًا")
@@ -5043,9 +5051,12 @@ elif student_page == "Quiz Mode":
             placeholder="مثال: المتطابقات الهامة، الجهاز الهضمي، Réseaux LAN/WAN، المحاسبة..."
         )
 
-        quiz_count = st.selectbox(
+        quiz_count = st.number_input(
             "اختر عدد الأسئلة:",
-            [3, 5, 10]
+            min_value=1,
+            max_value=100,
+            value=5,
+            step=1,
         )
 
     use_timer = st.checkbox(
