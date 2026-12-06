@@ -35,6 +35,8 @@ from exam_grading import (
     suggest_student_match,
     validate_exam_grade,
 )
+from image_quiz_questions import normalize_image_quiz_question
+from quiz_image_generation import generate_quiz_images
 
 MOROCCO_TIME_ZONE = ZoneInfo("Africa/Casablanca")
 
@@ -966,13 +968,24 @@ def generate_with_retry(prompt, max_retries=3):
 
 
 def generate_with_retry_image(prompt, uploaded_image, max_retries=3):
+    return generate_with_retry_image_bytes(
+        prompt,
+        uploaded_image.getvalue(),
+        uploaded_image.type or "image/jpeg",
+        max_retries,
+    )
+
+
+def generate_with_retry_image_bytes(
+    prompt,
+    image_bytes,
+    mime_type="image/jpeg",
+    max_retries=3,
+):
     models = [
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite"
     ]
-
-    image_bytes = uploaded_image.getvalue()
-    mime_type = uploaded_image.type or "image/jpeg"
 
     image_part = types.Part.from_bytes(
         data=image_bytes,
@@ -2423,13 +2436,48 @@ def image_style_question_types(style, count):
 def build_image_quiz_prompt(lang, school_cycle, school_level, subject, topic, style, count):
     if style == "written":
         style_rule = "اجعل جميع الأسئلة من نوع written (يكتب التلميذ اسم ما في الصورة)."
+        question_example = """
+    {
+      "image_index": 1,
+      "type": "written",
+      "question": "ما اسم ما تراه في الصورة؟",
+      "model_answer": "الاسم الصحيح",
+      "accepted_answers": ["اسم بديل"],
+      "explanation": "معلومة قصيرة"
+    }"""
     elif style == "mcq":
         style_rule = "اجعل جميع الأسئلة من نوع mcq (يختار التلميذ الاسم الصحيح من 4 اختيارات)."
+        question_example = """
+    {
+      "image_index": 1,
+      "type": "mcq",
+      "question": "اختر الاسم الصحيح لما في الصورة",
+      "choices": ["اختيار 1", "اختيار 2", "اختيار 3", "اختيار 4"],
+      "answer_index": 0,
+      "explanation": "معلومة قصيرة"
+    }"""
     else:
         style_rule = (
             "الصور ذات الرقم الفردي (1 و3 و5 ...) أسئلتها من نوع written، "
             "والصور ذات الرقم الزوجي (2 و4 و6 ...) أسئلتها من نوع mcq."
         )
+        question_example = """
+    {
+      "image_index": 1,
+      "type": "written",
+      "question": "ما اسم ما تراه في الصورة؟",
+      "model_answer": "الاسم الصحيح",
+      "accepted_answers": ["اسم بديل"],
+      "explanation": "معلومة قصيرة"
+    },
+    {
+      "image_index": 2,
+      "type": "mcq",
+      "question": "اختر الاسم الصحيح لما في الصورة",
+      "choices": ["اختيار 1", "اختيار 2", "اختيار 3", "اختيار 4"],
+      "answer_index": 0,
+      "explanation": "معلومة قصيرة"
+    }"""
 
     return f"""
 أنت أستاذ ذكي يصنع اختبارًا مصورًا.
@@ -2467,22 +2515,7 @@ def build_image_quiz_prompt(lang, school_cycle, school_level, subject, topic, st
 
 {{
   "questions": [
-    {{
-      "image_index": 1,
-      "type": "written",
-      "question": "ما اسم ما تراه في الصورة؟",
-      "model_answer": "الاسم الصحيح",
-      "accepted_answers": ["اسم بديل"],
-      "explanation": "معلومة قصيرة"
-    }},
-    {{
-      "image_index": 2,
-      "type": "mcq",
-      "question": "اختر الاسم الصحيح لما في الصورة",
-      "choices": ["اختيار 1", "اختيار 2", "اختيار 3", "اختيار 4"],
-      "answer_index": 0,
-      "explanation": "معلومة قصيرة"
-    }}
+{question_example}
   ]
 }}
 
@@ -2491,112 +2524,80 @@ def build_image_quiz_prompt(lang, school_cycle, school_level, subject, topic, st
 
 
 def generate_image_quiz(images_b64, style, lang, school_cycle, school_level, subject, topic):
-    contents = []
+    questions = []
 
-    for number, image_b64 in enumerate(images_b64, start=1):
-        contents.append(f"الصورة رقم {number}:")
-        contents.append(
-            types.Part.from_bytes(
-                data=base64.b64decode(image_b64),
-                mime_type="image/jpeg"
-            )
-        )
+    for index, image_b64 in enumerate(images_b64):
+        image_style = style
+        if style == "mix":
+            image_style = "written" if index % 2 == 0 else "mcq"
 
-    contents.append(
-        build_image_quiz_prompt(
+        prompt = build_image_quiz_prompt(
             lang,
             school_cycle,
             school_level,
             subject,
             topic,
-            style,
-            len(images_b64)
+            image_style,
+            1,
         )
-    )
-
-    answer_text = generate_with_retry(contents)
-    data = extract_json(answer_text)
-
-    collected = []
-
-    for item in data.get("questions", []):
         try:
-            index = int(item.get("image_index")) - 1
-        except Exception:
-            continue
+            answer_text = generate_with_retry_image_bytes(
+                prompt,
+                base64.b64decode(image_b64),
+                "image/jpeg",
+            )
+            data = extract_json(answer_text)
+            image_questions = data.get("questions", [])
+            if not isinstance(image_questions, list) or len(image_questions) != 1:
+                raise ValueError("لم يُرجع النموذج سؤالًا واحدًا للصورة.")
+            question = normalize_image_quiz_question(
+                image_questions[0],
+                image_b64,
+                expected_type=image_style,
+            )
+        except Exception as error:
+            raise RuntimeError(f"تعذر إنشاء سؤال من الصورة رقم {index + 1}: {error}") from error
+        questions.append(question)
 
-        if index < 0 or index >= len(images_b64):
-            continue
+    if not questions:
+        raise ValueError("لم يتم إدخال أي صور لإنشاء أسئلة.")
 
-        question_type = str(item.get("type", "mcq")).strip().lower()
-        question_text = str(item.get("question") or "").strip()
-        explanation = str(item.get("explanation") or "").strip()
-
-        if question_type == "written":
-            model_answer = str(item.get("model_answer") or "").strip()
-
-            if not model_answer:
-                continue
-
-            accepted = [
-                str(a).strip()
-                for a in item.get("accepted_answers", [])
-                if str(a).strip()
-            ]
-
-            collected.append((index, {
-                "type": "written",
-                "question": question_text or "ما اسم ما تراه في الصورة؟",
-                "model_answer": model_answer,
-                "accepted_answers": accepted,
-                "explanation": explanation,
-                "image_b64": images_b64[index]
-            }))
-
-        else:
-            choices = [str(c).strip() for c in item.get("choices", [])]
-
-            try:
-                answer_index = int(item.get("answer_index"))
-            except Exception:
-                continue
-
-            if len(choices) != 4 or not all(choices):
-                continue
-
-            if answer_index < 0 or answer_index > 3:
-                continue
-
-            collected.append((index, {
-                "type": "mcq",
-                "question": question_text or "اختر الاسم الصحيح لما في الصورة",
-                "choices": choices,
-                "answer_index": answer_index,
-                "explanation": explanation,
-                "image_b64": images_b64[index]
-            }))
-
-    if not collected:
-        raise ValueError("لم ينجح توليد أسئلة من الصور. جرّب صورًا أوضح أو أعد المحاولة.")
-
-    collected.sort(key=lambda pair: pair[0])
-
-    return {"questions": [question for _, question in collected]}
+    return {"questions": questions}
 
 
 def image_quiz_inputs(prefix):
-    files = st.file_uploader(
-        "🖼️ ارفع الصور (من 1 إلى 10 صور):",
-        type=ALLOWED_IMAGE_TYPES,
-        accept_multiple_files=True,
-        key=f"{prefix}_image_quiz_files"
+    source_label = st.radio(
+        "مصدر الصور:",
+        ["رفع صوري", "الذكاء الاصطناعي يولّد الصور"],
+        key=f"{prefix}_image_quiz_source",
+        horizontal=True,
     )
+    generated_count = 0
+    files = []
+    if source_label == "الذكاء الاصطناعي يولّد الصور":
+        generated_count = st.number_input(
+            "عدد الصور التي ينشئها الذكاء الاصطناعي (من 1 إلى 10):",
+            min_value=1,
+            max_value=10,
+            value=3,
+            step=1,
+            key=f"{prefix}_generated_image_count",
+        )
+        st.caption(
+            "سيُنشئ التطبيق صورة تعليمية لكل سؤال. قد يستهلك ذلك حصة Gemini الخاصة بتوليد الصور."
+        )
+    else:
+        files = st.file_uploader(
+            "🖼️ ارفع الصور (من 1 إلى 10 صور):",
+            type=ALLOWED_IMAGE_TYPES,
+            accept_multiple_files=True,
+            key=f"{prefix}_image_quiz_files"
+        )
+        files = list(files or [])
 
-    files = list(files or [])
-
-    if len(files) > 10:
-        st.warning("الحد الأقصى 10 صور. سيتم استعمال أول 10 صور فقط.")
-        files = files[:10]
+        if len(files) > 10:
+            st.warning("الحد الأقصى 10 صور. سيتم استعمال أول 10 صور فقط.")
+            files = files[:10]
 
     style_label = st.radio(
         "نوع السؤال عن كل صورة:",
@@ -2610,9 +2611,18 @@ def image_quiz_inputs(prefix):
         for number, file in enumerate(files):
             columns[number % 3].image(file)
 
-        st.caption(f"عدد الصور: {len(files)} — سيتم إنشاء سؤال واحد لكل صورة.")
 
-    return files, IMAGE_STYLE_LABELS[style_label]
+        source_count = len(files)
+    else:
+        source_count = generated_count
+    st.caption(f"عدد الصور/الأسئلة: {source_count} — سؤال واحد لكل صورة.")
+
+    return (
+        files,
+        IMAGE_STYLE_LABELS[style_label],
+        source_label,
+        generated_count,
+    )
 
 
 # =========================
@@ -3473,6 +3483,8 @@ if account_type == "teacher":
             avoid_repeat = True
             image_quiz_files = []
             image_quiz_style = "mix"
+            image_source_label = "رفع صوري"
+            generated_image_count = 0
             use_image_quiz = False
             timer_types = []
 
@@ -3511,12 +3523,21 @@ if account_type == "teacher":
                     use_image_quiz = True
 
                     st.caption(
-                        "ارفع صورًا، وسيكتب الذكاء الاصطناعي سؤالًا عن كل صورة: "
+                        "ارفع صورًا أو خلّي الذكاء الاصطناعي يولّدها، وسيكتب سؤالًا عن كل صورة: "
                         "يكتب التلميذ اسمها، أو يختار الاسم الصحيح."
                     )
 
-                    image_quiz_files, image_quiz_style = image_quiz_inputs("teacher")
-                    question_total = len(image_quiz_files)
+                    (
+                        image_quiz_files,
+                        image_quiz_style,
+                        image_source_label,
+                        generated_image_count,
+                    ) = image_quiz_inputs("teacher")
+                    question_total = (
+                        generated_image_count
+                        if image_source_label == "الذكاء الاصطناعي يولّد الصور"
+                        else len(image_quiz_files)
+                    )
                     timer_types = image_style_question_types(image_quiz_style, question_total)
 
             else:
@@ -3691,7 +3712,11 @@ if account_type == "teacher":
             if st.button("✨ إنشاء وإرسال Quiz"):
                 if not quiz_title.strip() or not quiz_topic.strip():
                     st.warning("اكتب عنوان Quiz والموضوع أولًا.")
-                elif use_image_quiz and not image_quiz_files:
+                elif (
+                    use_image_quiz
+                    and image_source_label == "رفع صوري"
+                    and not image_quiz_files
+                ):
                     st.warning("ارفع صورة واحدة على الأقل لإنشاء أسئلة بالصور.")
                 else:
                     incomplete = False
@@ -3736,10 +3761,19 @@ if account_type == "teacher":
                                         final_manual.append(item)
 
                                 if use_image_quiz:
-                                    image_questions_b64 = [
-                                        image_to_b64(file)
-                                        for file in image_quiz_files
-                                    ]
+                                    if image_source_label == "الذكاء الاصطناعي يولّد الصور":
+                                        image_questions_b64 = generate_quiz_images(
+                                            client,
+                                            quiz_topic,
+                                            school_level,
+                                            subject,
+                                            generated_image_count,
+                                        )
+                                    else:
+                                        image_questions_b64 = [
+                                            image_to_b64(file)
+                                            for file in image_quiz_files
+                                        ]
 
                                 shared_b64 = None
 
@@ -5025,7 +5059,7 @@ elif student_page == "Quiz Mode":
         "نوع الأسئلة:",
         [
             "نصية (اختيار من متعدد)",
-            "بالصور (ارفع صورك)"
+            "بالصور (ارفع صورك أو خلّي AI يولّدها)"
         ],
         horizontal=True,
         key="personal_quiz_kind"
@@ -5035,9 +5069,16 @@ elif student_page == "Quiz Mode":
     quiz_count = 5
     personal_image_files = []
     personal_image_style = "mix"
+    personal_image_source = "رفع صوري"
+    personal_generated_image_count = 0
 
     if use_images:
-        personal_image_files, personal_image_style = image_quiz_inputs("personal")
+        (
+            personal_image_files,
+            personal_image_style,
+            personal_image_source,
+            personal_generated_image_count,
+        ) = image_quiz_inputs("personal")
 
         quiz_topic = st.text_input(
             "الموضوع (اختياري):",
@@ -5065,7 +5106,11 @@ elif student_page == "Quiz Mode":
     )
 
     if st.button("✨ إنشاء Quiz"):
-        if use_images and not personal_image_files:
+        if (
+            use_images
+            and personal_image_source == "رفع صوري"
+            and not personal_image_files
+        ):
             st.warning("ارفع صورة واحدة على الأقل.")
         elif not use_images and quiz_topic.strip() == "":
             st.warning("اكتب موضوع الاختبار أولًا.")
@@ -5073,10 +5118,19 @@ elif student_page == "Quiz Mode":
             with st.spinner("جاري إنشاء الاختبار..."):
                 try:
                     if use_images:
-                        images_b64 = [
-                            image_to_b64(file)
-                            for file in personal_image_files
-                        ]
+                        if personal_image_source == "الذكاء الاصطناعي يولّد الصور":
+                            images_b64 = generate_quiz_images(
+                                client,
+                                quiz_topic.strip(),
+                                school_level,
+                                subject,
+                                personal_generated_image_count,
+                            )
+                        else:
+                            images_b64 = [
+                                image_to_b64(file)
+                                for file in personal_image_files
+                            ]
 
                         new_quiz = generate_image_quiz(
                             images_b64,

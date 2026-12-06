@@ -11,6 +11,9 @@ An AI-powered English-learning app built with Streamlit, Google Gemini, and Supa
 - Language lessons use the target-language voice for examples and the explanation-language voice for Arabic text
 - Optional Supabase history storage
 - Simple Streamlit interface
+- Image quizzes can use uploaded photos or AI-generated educational illustrations (up to 10 per quiz)
+
+AI-generated image quizzes use Gemini's image-generation model and consume Gemini API quota. Uploaded images are sent individually to Gemini for question creation.
 
 ## Local setup
 
