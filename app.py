@@ -29,6 +29,12 @@ from quiz_reports import (
     is_valid_email_address,
     send_gmail_quiz_report,
 )
+from exam_grading import (
+    build_exam_grading_prompt,
+    calculate_weighted_grade,
+    suggest_student_match,
+    validate_exam_grade,
+)
 
 MOROCCO_TIME_ZONE = ZoneInfo("Africa/Casablanca")
 
@@ -1048,6 +1054,56 @@ def extract_json(text):
     return json.loads(text)
 
 
+def grade_exam_paper(paper_image, answer_key, max_score, reference_image=None):
+    contents = []
+    if reference_image is not None:
+        contents.extend([
+            "Teacher's reference answer image:",
+            types.Part.from_bytes(
+                data=reference_image.getvalue(),
+                mime_type=reference_image.type or "image/jpeg",
+            ),
+        ])
+    contents.extend([
+        "Student's exam paper to grade:",
+        types.Part.from_bytes(
+            data=paper_image.getvalue(),
+            mime_type=paper_image.type or "image/jpeg",
+        ),
+        build_exam_grading_prompt(answer_key, max_score),
+    ])
+
+    last_error = None
+    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        for attempt in range(3):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                    ),
+                )
+                if not response.text:
+                    raise RuntimeError("Gemini returned an empty grading response.")
+                return validate_exam_grade(
+                    extract_json(response.text),
+                    max_score,
+                )
+            except Exception as error:
+                last_error = error
+                error_text = str(error).lower()
+                if any(token in error_text for token in (
+                    "503", "unavailable", "overloaded", "429",
+                    "resource_exhausted", "rate limit", "quota",
+                )):
+                    time.sleep(2 + attempt * 2)
+                    continue
+                raise
+
+    raise last_error
+
+
 def generate_class_code():
     chars = string.ascii_uppercase + string.digits
 
@@ -1387,6 +1443,57 @@ def get_class_students(class_id):
         .execute()
     )
     return students.data or []
+
+
+def create_teacher_exam(teacher_id, class_id, title, max_score, weight, answer_key):
+    result = supabase.table("teacher_exams").insert({
+        "teacher_id": str(teacher_id),
+        "class_id": str(class_id),
+        "title": title.strip(),
+        "max_score": max_score,
+        "weight": weight,
+        "answer_key": answer_key.strip(),
+    }).execute()
+    if not result.data:
+        raise RuntimeError("تعذر حفظ إعدادات الامتحان.")
+    return result.data[0]
+
+
+def get_teacher_exams(teacher_id, class_id=None):
+    query = (
+        supabase.table("teacher_exams")
+        .select("*")
+        .eq("teacher_id", str(teacher_id))
+    )
+    if class_id is not None:
+        query = query.eq("class_id", str(class_id))
+    result = query.order("created_at", desc=True).execute()
+    return result.data or []
+
+
+def get_teacher_exam_scores(exam_ids):
+    if not exam_ids:
+        return []
+    result = (
+        supabase.table("teacher_exam_scores")
+        .select("*")
+        .in_("exam_id", exam_ids)
+        .execute()
+    )
+    return result.data or []
+
+
+def save_teacher_exam_score(exam_id, student_id, score, max_score, grading):
+    return supabase.table("teacher_exam_scores").upsert(
+        {
+            "exam_id": exam_id,
+            "student_id": str(student_id),
+            "score": score,
+            "max_score": max_score,
+            "grading_json": grading,
+        },
+        on_conflict="exam_id,student_id",
+    ).execute()
 
 
 def class_label(cls):
@@ -3172,6 +3279,7 @@ if account_type == "teacher":
             "إنشاء قسم",
             "أقسامي",
             "إنشاء Quiz للقسم",
+            "تصحيح الامتحانات",
             "نتائج التلاميذ",
             "دردشة الأقسام"
         ]
@@ -3672,6 +3780,300 @@ if account_type == "teacher":
                         except Exception as e:
                             st.error("حدث خطأ أثناء إنشاء Quiz.")
                             st.code(str(e))
+
+    elif teacher_page == "تصحيح الامتحانات":
+        st.markdown("## 📝 تصحيح الامتحانات بالصور")
+        st.info(
+            "ارفع صور أوراق التلاميذ مع سلم التنقيط أو صورة الأجوبة النموذجية. "
+            "الذكاء الاصطناعي يقترح النقطة ويقرأ الاسم؛ راجع الاسم والنقطة قبل الحفظ. "
+            "صور الأوراق تُرسل إلى Gemini للتصحيح ولا تُحفظ في قاعدة البيانات."
+        )
+
+        classes = get_teacher_classes(account["id"])
+        if not classes:
+            st.warning("أنشئ قسمًا وأضف إليه التلاميذ أولًا.")
+        else:
+            class_labels = {class_label(cls): cls for cls in classes}
+            selected_class_label = st.selectbox(
+                "القسم:",
+                list(class_labels),
+                key="exam_grading_class",
+            )
+            selected_class = class_labels[selected_class_label]
+
+            with st.expander("➕ إعداد امتحان جديد", expanded=False):
+                with st.form("create_teacher_exam_form"):
+                    new_exam_title = st.text_input("اسم الامتحان:")
+                    new_exam_max_score = st.number_input(
+                        "النقطة القصوى:",
+                        min_value=0.1,
+                        value=20.0,
+                        step=1.0,
+                    )
+                    new_exam_weight = st.number_input(
+                        "الوزن في المعدل النهائي:",
+                        min_value=0.0,
+                        value=100.0,
+                        step=5.0,
+                        help="تُحسب النتيجة النهائية كمعدل موزون من 20، اعتمادًا على الامتحانات التي لها نقط.",
+                    )
+                    new_exam_answer_key = st.text_area(
+                        "الأجوبة النموذجية أو سلم التنقيط (اختياري هنا):",
+                        help="تقدر تدخل المرجع هنا أو ترفع صورته وقت تصحيح الأوراق.",
+                    )
+                    create_exam_clicked = st.form_submit_button("حفظ إعدادات الامتحان")
+
+                if create_exam_clicked:
+                    if not new_exam_title.strip():
+                        st.warning("كتب اسم الامتحان.")
+                    else:
+                        try:
+                            create_teacher_exam(
+                                account["id"],
+                                selected_class["id"],
+                                new_exam_title,
+                                new_exam_max_score,
+                                new_exam_weight,
+                                new_exam_answer_key,
+                            )
+                            st.success("تحفظ إعداد الامتحان.")
+                            st.rerun()
+                        except Exception as error:
+                            st.error(
+                                "تعذر حفظ الامتحان. تأكد من تشغيل teacher_exam_grading_migration.sql في Supabase."
+                            )
+                            st.code(str(error))
+
+            try:
+                exams = get_teacher_exams(account["id"], selected_class["id"])
+            except Exception as error:
+                st.error(
+                    "تعذر جلب الامتحانات. تأكد من تشغيل teacher_exam_grading_migration.sql في Supabase."
+                )
+                st.code(str(error))
+                exams = []
+            if not exams:
+                st.info("سجّل إعداد امتحان جديد باش تبدا تصحيح الأوراق.")
+            else:
+                exam_labels = {
+                    f'{exam["title"]} — /{float(exam["max_score"]):g} — وزن {float(exam["weight"]):g}%': exam
+                    for exam in exams
+                }
+                selected_exam_label = st.selectbox(
+                    "الامتحان:",
+                    list(exam_labels),
+                    key=f"teacher_exam_choice_{selected_class['id']}",
+                )
+                selected_exam = exam_labels[selected_exam_label]
+                students = get_class_students(selected_class["id"])
+
+                st.caption(
+                    f"المرجع المسجل: {selected_exam.get('answer_key') or 'ارفع صورة الأجوبة النموذجية أدناه.'}"
+                )
+                answer_key_image = st.file_uploader(
+                    "صورة الأجوبة النموذجية أو سلم التنقيط (اختياري):",
+                    type=ALLOWED_IMAGE_TYPES,
+                    key=f"exam_key_image_{selected_exam['id']}",
+                )
+                exam_paper_images = st.file_uploader(
+                    "صور أوراق الامتحان (يمكن رفع عدة صور):",
+                    type=ALLOWED_IMAGE_TYPES,
+                    accept_multiple_files=True,
+                    key=f"exam_papers_{selected_exam['id']}",
+                )
+
+                if st.button(
+                    "🤖 صحّح الصور بالذكاء الاصطناعي",
+                    key=f"grade_exam_images_{selected_exam['id']}",
+                ):
+                    if not students:
+                        st.warning("أضف التلاميذ إلى القسم قبل تصحيح أوراقهم.")
+                    elif not exam_paper_images:
+                        st.warning("ارفع صورة واحدة على الأقل لورقة امتحان.")
+                    elif not selected_exam.get("answer_key", "").strip() and answer_key_image is None:
+                        st.warning("دخل سلم التنقيط أو ارفع صورة الأجوبة النموذجية.")
+                    else:
+                        pending_by_exam = st.session_state.setdefault(
+                            "teacher_exam_grading_pending",
+                            {},
+                        )
+                        pending_items = pending_by_exam.setdefault(
+                            selected_exam["id"],
+                            [],
+                        )
+                        grading_errors = []
+                        with st.spinner("جاري قراءة وتصحيح أوراق الامتحان..."):
+                            for paper_image in exam_paper_images:
+                                try:
+                                    if paper_image.size / (1024 * 1024) > MAX_IMAGE_MB:
+                                        raise ValueError(
+                                            f"الصورة أكبر من الحد المسموح ({MAX_IMAGE_MB}MB)."
+                                        )
+                                    if (
+                                        answer_key_image is not None
+                                        and answer_key_image.size / (1024 * 1024) > MAX_IMAGE_MB
+                                    ):
+                                        raise ValueError(
+                                            f"صورة المرجع أكبر من الحد المسموح ({MAX_IMAGE_MB}MB)."
+                                        )
+                                    grade = grade_exam_paper(
+                                        paper_image,
+                                        selected_exam.get("answer_key", ""),
+                                        float(selected_exam["max_score"]),
+                                        reference_image=answer_key_image,
+                                    )
+                                    pending_items.append({
+                                        "id": uuid.uuid4().hex,
+                                        "filename": paper_image.name,
+                                        "grade": grade,
+                                    })
+                                except Exception as error:
+                                    grading_errors.append(f"{paper_image.name}: {error}")
+
+                        if grading_errors:
+                            st.warning("تعذر تصحيح بعض الصور:")
+                            for grading_error in grading_errors:
+                                st.write(grading_error)
+                        if pending_items:
+                            st.success(
+                                f"توجد {len(pending_items)} ورقة جاهزة لمراجعة الاسم والنقطة."
+                            )
+
+                pending_by_exam = st.session_state.get(
+                    "teacher_exam_grading_pending",
+                    {},
+                )
+                pending_items = pending_by_exam.get(selected_exam["id"], [])
+                if pending_items:
+                    st.markdown("### مراجعة وحفظ النقط")
+                    student_labels = {
+                        f'{student["name"]} · {str(student["id"])[-6:]}': student["id"]
+                        for student in students
+                    }
+                    for pending in list(pending_items):
+                        grade = pending["grade"]
+                        suggested_id = suggest_student_match(
+                            grade["student_name"],
+                            students,
+                        )
+                        student_options = ["— اختار التلميذ —"] + list(student_labels)
+                        suggested_label = next(
+                            (
+                                label
+                                for label, student_id in student_labels.items()
+                                if student_id == suggested_id
+                            ),
+                            student_options[0],
+                        )
+                        with st.container(border=True):
+                            st.markdown(f"**الصورة:** {pending['filename']}")
+                            st.caption(
+                                f"الاسم المقروء: {grade['student_name'] or 'ما قدرش يقراه'} "
+                                f"| ثقة القراءة والتصحيح: {grade['confidence']:.0%}"
+                            )
+                            if grade["feedback"]:
+                                st.write(grade["feedback"])
+                            if grade["items"]:
+                                with st.expander("تفاصيل التصحيح"):
+                                    for item in grade["items"]:
+                                        if isinstance(item, dict):
+                                            st.write(
+                                                f'{item.get("question", "السؤال")}: '
+                                                f'{item.get("score", "—")}/{item.get("max_score", "—")} '
+                                                f'{item.get("feedback", "")}'
+                                            )
+
+                            with st.form(f"save_exam_grade_{pending['id']}"):
+                                chosen_label = st.selectbox(
+                                    "أكد التلميذ:",
+                                    student_options,
+                                    index=student_options.index(suggested_label),
+                                    key=f"exam_student_{pending['id']}",
+                                )
+                                corrected_score = st.number_input(
+                                    f"النقطة من {float(selected_exam['max_score']):g}:",
+                                    min_value=0.0,
+                                    max_value=float(selected_exam["max_score"]),
+                                    value=float(grade["score"]),
+                                    step=0.5,
+                                    key=f"exam_score_{pending['id']}",
+                                )
+                                save_grade_clicked = st.form_submit_button("حفظ النقطة")
+
+                            if save_grade_clicked:
+                                if chosen_label == student_options[0]:
+                                    st.warning("اختار اسم التلميذ قبل حفظ النقطة.")
+                                else:
+                                    chosen_student_id = student_labels[chosen_label]
+                                    try:
+                                        save_teacher_exam_score(
+                                            selected_exam["id"],
+                                            chosen_student_id,
+                                            corrected_score,
+                                            float(selected_exam["max_score"]),
+                                            {
+                                                **grade,
+                                                "score": corrected_score,
+                                                "source_image": pending["filename"],
+                                            },
+                                        )
+                                        pending_items.remove(pending)
+                                        st.success("تحفظات النقطة.")
+                                        st.rerun()
+                                    except Exception as error:
+                                        st.error("تعذر حفظ النقطة في قاعدة البيانات.")
+                                        st.code(str(error))
+
+                st.markdown("### 📊 النقط والمعدل النهائي")
+                st.caption(
+                    "المعدل من 20 هو معدل موزون حسب أوزان الامتحانات التي تسجلت فيها نقطة للتلميذ."
+                )
+                try:
+                    all_scores = get_teacher_exam_scores(
+                        [exam["id"] for exam in exams],
+                    )
+                except Exception as error:
+                    st.error("تعذر جلب النقط المحفوظة من قاعدة البيانات.")
+                    st.code(str(error))
+                    all_scores = []
+                scores_by_student_exam = {
+                    (item["student_id"], item["exam_id"]): item
+                    for item in all_scores
+                }
+                summary_rows = []
+                for student in students:
+                    graded_exams = []
+                    row = {"التلميذ": student["name"]}
+                    for exam in exams:
+                        score_record = scores_by_student_exam.get(
+                            (str(student["id"]), exam["id"]),
+                        )
+                        if score_record:
+                            row[exam["title"]] = (
+                                f'{float(score_record["score"]):g}/'
+                                f'{float(score_record["max_score"]):g}'
+                            )
+                            graded_exams.append({
+                                "score": score_record["score"],
+                                "max_score": score_record["max_score"],
+                                "weight": exam["weight"],
+                            })
+                        else:
+                            row[exam["title"]] = "—"
+                    final_grade = calculate_weighted_grade(graded_exams)
+                    row["المعدل النهائي /20"] = (
+                        f"{final_grade:.2f}" if final_grade is not None else "—"
+                    )
+                    summary_rows.append(row)
+
+                if summary_rows:
+                    st.dataframe(
+                        summary_rows,
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+                else:
+                    st.info("لا يوجد تلاميذ في هذا القسم بعد.")
 
     elif teacher_page == "نتائج التلاميذ":
         st.markdown("## 📊 نتائج التلاميذ / المتدربين")

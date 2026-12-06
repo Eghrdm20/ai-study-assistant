@@ -58,3 +58,7 @@ GMAIL_APP_PASSWORD = "your-16-character-app-password"
 ```
 
 Use a Gmail App Password with 2-Step Verification enabled. Do not commit the password or share it in chat.
+
+## Teacher exam grading
+
+Run `teacher_exam_grading_migration.sql` in the Supabase SQL editor to create the exam and score tables. Teachers can create exams for a class, set a maximum score and weight, then upload student paper photos with a written or photographed answer key. Gemini suggests a score and reads the student's name; the teacher confirms the student and can adjust the score before saving it. The app shows a weighted final average out of 20 for each student's graded exams. Uploaded exam images are sent to Gemini for processing and are not stored in Supabase; only grades and grading feedback are stored.
