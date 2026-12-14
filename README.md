@@ -65,3 +65,12 @@ Use a Gmail App Password with 2-Step Verification enabled. Do not commit the pas
 ## Teacher exam grading
 
 Run `teacher_exam_grading_migration.sql` in the Supabase SQL editor to create the exam and score tables. Teachers can create exams for a class, set a maximum score and weight, then upload student paper photos with a written or photographed answer key. Gemini suggests a score and reads the student's name; the teacher confirms the student and can adjust the score before saving it. The app shows a weighted final average out of 20 for each student's graded exams. Uploaded exam images are sent to Gemini for processing and are not stored in Supabase; only grades and grading feedback are stored.
+## Manual enrolment and AI exam builder
+
+Run `teacher_exam_builder_migration.sql` in the Supabase SQL editor after the exam grading migration.
+
+- **أقسامي → إضافة تلاميذ يدويًا**: one name per line. New accounts get a 6-digit PIN, shown to the teacher for that session. An existing account is linked only if the teacher ticks the box.
+- **إنشاء امتحان بالذكاء الاصطناعي**: Gemini drafts and re-checks the exam, the teacher edits and approves it, then downloads blank, per-student and answer-key PDFs.
+- **تصحيح الامتحانات**: upload all pages of one student's paper under their name, then review the suggested score before saving.
+
+Arabic PDF text needs `libfribidi0` (listed in `packages.txt` for Streamlit Community Cloud) and uses the bundled DejaVu fonts.
