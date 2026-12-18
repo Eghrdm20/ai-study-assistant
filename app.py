@@ -3073,6 +3073,226 @@ def render_exam_downloads(exam, key_prefix):
 
 
 # =========================
+# Quiz عام عبر QR (خاص بأقسام اللغات)
+# =========================
+import secrets as pysecrets
+
+try:
+    import qrcode
+    QR_OK = True
+except Exception:
+    QR_OK = False
+
+
+def get_public_link_by_token(token):
+    result = (
+        supabase.table("public_quiz_links")
+        .select("*")
+        .eq("token", token)
+        .execute()
+    )
+
+    return result.data[0] if result.data else None
+
+
+def get_public_link_for_quiz(quiz_id):
+    result = (
+        supabase.table("public_quiz_links")
+        .select("*")
+        .eq("quiz_id", quiz_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    return result.data[0] if result.data else None
+
+
+def create_public_link(quiz_id, teacher_id):
+    token = pysecrets.token_urlsafe(8)
+
+    result = (
+        supabase.table("public_quiz_links")
+        .insert({
+            "token": token,
+            "quiz_id": quiz_id,
+            "teacher_id": teacher_id,
+            "active": True
+        })
+        .execute()
+    )
+
+    return result.data[0] if result.data else None
+
+
+def set_public_link_active(token, active):
+    (
+        supabase.table("public_quiz_links")
+        .update({"active": bool(active)})
+        .eq("token", token)
+        .execute()
+    )
+
+
+def get_public_results(quiz_id):
+    result = (
+        supabase.table("public_quiz_results")
+        .select("*")
+        .eq("quiz_id", quiz_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    return result.data or []
+
+
+def get_public_result_by_name(quiz_id, name_key):
+    result = (
+        supabase.table("public_quiz_results")
+        .select("*")
+        .eq("quiz_id", quiz_id)
+        .eq("name_key", name_key)
+        .execute()
+    )
+
+    return result.data[0] if result.data else None
+
+
+def save_public_result(quiz_id, name, score, total, answers_json):
+    name_key = normalize_name(name)
+
+    if get_public_result_by_name(quiz_id, name_key):
+        raise Exception("هذا الاسم أجاب على الاختبار من قبل، ولا يمكن تسجيل محاولة ثانية.")
+
+    supabase.table("public_quiz_results").insert({
+        "quiz_id": quiz_id,
+        "participant_name": name.strip(),
+        "name_key": name_key,
+        "score": score,
+        "total": total,
+        "answers_json": answers_json
+    }).execute()
+
+
+def make_qr_png(url):
+    if not QR_OK:
+        raise RuntimeError("مكتبة qrcode غير مثبتة. أضف السطر qrcode إلى ملف requirements.txt.")
+
+    qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=3
+    )
+    qr.add_data(url)
+    qr.make(fit=True)
+
+    image = qr.make_image(fill_color="black", back_color="white")
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+
+    return buffer.getvalue()
+
+
+def render_public_quiz_page(token):
+    st.markdown(
+        """
+        <div class="section-card">
+            <div class="section-title">🌍 Quiz لغات مفتوح</div>
+            <div class="small-note">
+                اكتب اسمك ثم أجب عن الأسئلة. يمكنك الإجابة مرة واحدة فقط.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    try:
+        link = get_public_link_by_token(token)
+    except Exception as e:
+        st.error("حدث خطأ أثناء فتح الرابط.")
+        st.code(str(e))
+        return
+
+    if not link or not link.get("active"):
+        st.error("هذا الرابط غير صالح أو أوقفه الأستاذ.")
+        return
+
+    full = get_quiz_full(link["quiz_id"])
+
+    if not full:
+        st.error("هذا الاختبار غير موجود.")
+        return
+
+    row = full["row"]
+    quiz = full["quiz"]
+    questions = quiz.get("questions", [])
+
+    if any(q.get("type", "mcq") == "written" for q in questions):
+        st.error("هذا الاختبار غير متاح عبر الرابط العام.")
+        return
+
+    st.markdown(f"## 🧠 {row['title']}")
+    st.caption(f"الموضوع: {row['topic']}")
+
+    name_state_key = f"pub_name_{token}"
+    participant = st.session_state.get(name_state_key)
+
+    if not participant:
+        name_input = st.text_input(
+            "اكتب اسمك الكامل:",
+            key=f"pub_name_input_{token}"
+        )
+
+        st.caption("اكتب اسمك الحقيقي كاملًا ليتعرف عليك الأستاذ. لا يمكن الإجابة إلا مرة واحدة.")
+
+        if st.button("متابعة", key=f"pub_name_button_{token}"):
+            clean_name = name_input.strip()
+
+            if len(clean_name) < 3:
+                st.warning("اكتب اسمك الكامل (3 أحرف على الأقل).")
+            else:
+                try:
+                    existing = get_public_result_by_name(
+                        link["quiz_id"],
+                        normalize_name(clean_name)
+                    )
+                except Exception as e:
+                    st.error("حدث خطأ أثناء التحقق من الاسم.")
+                    st.code(str(e))
+                    return
+
+                if existing:
+                    st.warning(
+                        f'هذا الاسم أجاب من قبل ونتيجته {existing["score"]}/{existing["total"]}. '
+                        "إذا كنت شخصًا آخر فاكتب اسمك الكامل بشكل أدق."
+                    )
+                else:
+                    st.session_state[name_state_key] = clean_name
+                    st.rerun()
+
+        return
+
+    st.success(f"👤 {participant}")
+
+    def save_result(res):
+        save_public_result(
+            link["quiz_id"],
+            participant,
+            res["score"],
+            res["total"],
+            result_to_answers_json(res)
+        )
+
+    run_quiz_player(
+        f"pub_{token}_{normalize_name(participant)}",
+        quiz,
+        on_finish=save_result,
+        start_note="⚠️ يمكنك الإجابة عن هذا الاختبار مرة واحدة فقط.",
+        success_message=f"تم تسجيل نتيجتك باسم {participant}."
+    )
+
+
+# =========================
 # دوال عرض
 # =========================
 def render_answer_card(title, content):
@@ -3556,6 +3776,16 @@ if "active_class_id" not in st.session_state:
 
 
 # =========================
+# Quiz عام عبر QR (رابط يحتوي ?quiz=...)
+# =========================
+public_quiz_token = st.query_params.get("quiz")
+
+if public_quiz_token:
+    render_public_quiz_page(str(public_quiz_token))
+    st.stop()
+
+
+# =========================
 # تسجيل الدخول
 # =========================
 if st.session_state.account is None:
@@ -3710,6 +3940,7 @@ if account_type == "teacher":
             "📝 إنشاء امتحان",
             "📄 امتحاناتي وPDF",
             "✍️ تصحيح الامتحانات",
+            "🔳 Quiz عام (QR) للغات",
             "دردشة الأقسام"
         ]
     )
@@ -4960,6 +5191,169 @@ if account_type == "teacher":
                             )
 
                         st.caption(f"المعدل: {fmt_points(sum(scores) / len(scores))} / {fmt_points(exam_total)}")
+
+    elif teacher_page == "🔳 Quiz عام (QR) للغات":
+        st.markdown("## 🔳 Quiz عام عبر QR — أقسام اللغات")
+        st.caption(
+            "أنشئ رمز QR لاختبار من قسم لغات. كل من يمسحه يفتح الاختبار مباشرة، "
+            "يكتب اسمه ويجيب مرة واحدة، وتظهر نتيجته عندك."
+        )
+
+        language_classes = [
+            cls
+            for cls in get_teacher_classes(account["id"])
+            if cls.get("school_cycle") == LANGUAGE_CYCLE_NAME
+        ]
+
+        if not language_classes:
+            st.info("هذه الخدمة خاصة بأقسام سلك «اللغات». أنشئ قسمًا من هذا السلك أولًا.")
+        else:
+            class_labels = {
+                class_label(cls): cls
+                for cls in language_classes
+            }
+
+            selected_label = st.selectbox(
+                "اختر القسم:",
+                list(class_labels.keys()),
+                key="public_class"
+            )
+
+            selected_class = class_labels[selected_label]
+
+            try:
+                class_quizzes = get_class_quizzes(selected_class["id"])
+            except Exception as e:
+                class_quizzes = []
+                st.error("حدث خطأ أثناء جلب الاختبارات.")
+                st.code(str(e))
+
+            if not class_quizzes:
+                st.info("لا توجد اختبارات في هذا القسم. أنشئ Quiz أولًا من «إنشاء Quiz للقسم».")
+            else:
+                quiz_labels = {
+                    f'{quiz["title"]} — {quiz["created_at"][:10]}': quiz
+                    for quiz in class_quizzes
+                }
+
+                selected_quiz_label = st.selectbox(
+                    "اختر الاختبار:",
+                    list(quiz_labels.keys()),
+                    key="public_quiz_select"
+                )
+
+                selected_quiz = quiz_labels[selected_quiz_label]
+                full_quiz = get_quiz_full(selected_quiz["id"])
+                quiz_questions = full_quiz["quiz"].get("questions", []) if full_quiz else []
+
+                if any(q.get("type", "mcq") == "written" for q in quiz_questions):
+                    st.warning(
+                        "هذا الاختبار فيه أسئلة بجواب كتابي، ولا يمكن نشره عبر QR. "
+                        "اختر اختبارًا من نوع الاختيار من متعدد."
+                    )
+                else:
+                    try:
+                        public_link = get_public_link_for_quiz(selected_quiz["id"])
+                    except Exception as e:
+                        public_link = None
+                        st.error(
+                            "تعذر قراءة الروابط. تأكد أنك أنشأت جدولَي "
+                            "public_quiz_links و public_quiz_results في Supabase."
+                        )
+                        st.code(str(e))
+
+                    if not public_link:
+                        if st.button("🔳 إنشاء رابط ورمز QR", key="public_create_link"):
+                            try:
+                                created_link = create_public_link(selected_quiz["id"], account["id"])
+
+                                if created_link:
+                                    st.rerun()
+                                else:
+                                    st.error("تعذر إنشاء الرابط.")
+
+                            except Exception as e:
+                                st.error(
+                                    "حدث خطأ أثناء إنشاء الرابط. تأكد أنك أنشأت جدولَي "
+                                    "public_quiz_links و public_quiz_results."
+                                )
+                                st.code(str(e))
+                    else:
+                        is_active = bool(public_link.get("active"))
+
+                        if is_active:
+                            st.success("✅ الرابط يعمل ويستقبل الإجابات.")
+                        else:
+                            st.warning("⏸️ الرابط موقوف حاليًا.")
+
+                        toggle_label = "⏸️ إيقاف الرابط" if is_active else "▶️ تشغيل الرابط"
+
+                        if st.button(toggle_label, key="public_toggle_link"):
+                            set_public_link_active(public_link["token"], not is_active)
+                            st.rerun()
+
+                        app_url = (get_secret("APP_URL") or "").strip().rstrip("/")
+
+                        if not app_url:
+                            app_url = st.text_input(
+                                "رابط موقعك (يمكنك وضعه دائمًا في Secrets باسم APP_URL):",
+                                key="public_app_url",
+                                placeholder="https://اسم-تطبيقك.streamlit.app"
+                            ).strip().rstrip("/")
+
+                        if app_url:
+                            quiz_url = f'{app_url}/?quiz={public_link["token"]}'
+
+                            st.markdown("**رابط الاختبار:**")
+                            st.code(quiz_url)
+
+                            try:
+                                qr_png = make_qr_png(quiz_url)
+
+                                st.image(qr_png, width=260, caption="امسح الرمز لفتح الاختبار")
+
+                                st.download_button(
+                                    "⬇️ تحميل رمز QR (PNG)",
+                                    data=qr_png,
+                                    file_name="quiz_qr.png",
+                                    mime="image/png",
+                                    key="public_download_qr"
+                                )
+                            except Exception as e:
+                                st.error("تعذر إنشاء رمز QR.")
+                                st.code(str(e))
+                        else:
+                            st.info("اكتب رابط موقعك ليظهر الرمز.")
+
+                        st.markdown("---")
+                        st.markdown("### 📊 نتائج المشاركين")
+
+                        try:
+                            public_results = get_public_results(selected_quiz["id"])
+                        except Exception as e:
+                            public_results = []
+                            st.error("تعذر جلب النتائج.")
+                            st.code(str(e))
+
+                        if not public_results:
+                            st.info("لم يجب أحد بعد.")
+                        else:
+                            percentages = []
+
+                            for item in public_results:
+                                st.write(
+                                    f'👤 {item["participant_name"]}: {item["score"]}/{item["total"]} '
+                                    f'— {item["created_at"][:16].replace("T", " ")}'
+                                )
+
+                                if item.get("total"):
+                                    percentages.append(item["score"] / item["total"] * 100)
+
+                            if percentages:
+                                st.caption(
+                                    f"عدد المشاركين: {len(public_results)} | "
+                                    f"المعدل: {sum(percentages) / len(percentages):.0f}%"
+                                )
 
     elif teacher_page == "دردشة الأقسام":
         st.markdown("## 💬 دردشة الأقسام")
