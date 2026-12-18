@@ -5,3 +5,4 @@ Pillow
 reportlab
 arabic-reshaper
 python-bidi
+qrcode
